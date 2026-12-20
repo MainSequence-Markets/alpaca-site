@@ -2,9 +2,10 @@
 
 The application is deployed as a Main Sequence static site from the repository root. The reviewed
 declaration is `.mainsequence/workflows/alpaca-connectors-site.yaml`: workflow `api_version`
-`2.3.0` with one `kind: static_site` resource, key `alpaca-connectors-site`. Until 2026-10-11 the
-same file and key used the legacy 2.2.0 form (`kind: resource_release` with
-`release_kind: static_site`). The platform identifies the site by its file and key, so keeping both
+`3.0.0` with one `kind: static_site` resource, key `alpaca-connectors-site`. The same file and key
+used `2.3.0` until 2026-12-20 (the platform refuses every version but `3.0.0` since 2026-10-18) and
+the legacy 2.2.0 form (`kind: resource_release` with `release_kind: static_site`) until
+2026-10-11. The platform identifies the site by its file and key, so keeping both
 keeps the site's UID, URL, and Command Center link. The Alpaca Agent hands people that link to enter
 account keys, so neither may change.
 

@@ -54,7 +54,7 @@ This repository is the Command Center static-site application for the Alpaca Con
   registration or rotation form with the request's settings fixed and sends its `key_request_uid`
   with the keys; Dismiss cancels it. Command Center passes nothing from its URL into the site, so a
   request is never read from the URL.
-- The workflow (`api_version: "2.3.0"`, `kind: static_site`) names the API release by repository
+- The workflow (`api_version: "3.0.0"`, `kind: static_site`) names the API release by repository
   and key (`alpaca-connectors` / `alpaca`) in `build_environment`, never by a pinned UID. Never
   rename the workflow file or the `alpaca-connectors-site` key: the site's UID, URL, and Command
   Center link depend on them, and the Alpaca Agent hands people that link for key entry.
