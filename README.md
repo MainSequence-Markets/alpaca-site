@@ -84,3 +84,8 @@ documentation is built beneath `/docs/`. Automatic Static Site deployment, the l
 ResourceRelease, and the managed Command Center application icon are declared in
 `.mainsequence/workflows/alpaca-connectors-site.yaml` and documented in
 `docs/technical/deployment.md`.
+
+## License
+
+Alpaca Connectors Command Center is licensed under the PolyForm Shield License 1.0.0. See
+[LICENSE](LICENSE) for the complete terms.
