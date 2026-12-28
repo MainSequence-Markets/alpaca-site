@@ -12,7 +12,7 @@ import {
 } from "@dev-mainsequence/command-center-ai";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { loadProjectConfiguration, type ApiTransport, type ProjectConfigurationResponse } from "./api";
+import { type ProjectConfigurationResponse } from "./api";
 import type { PlatformRequestChannel } from "./transport";
 
 /*
@@ -31,7 +31,7 @@ const NOTICE_DURATION_MS = 7000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VIEW_CONTEXT = { application: "alpaca-connectors" } as const;
 // Explicit development selection, never a fallback when the local Agent is unavailable.
-const LOCAL_AGENT_REQUESTED = import.meta.env.DEV && import.meta.env.VITE_AGENT_MODE === "local";
+export const LOCAL_AGENT_REQUESTED = import.meta.env.DEV && import.meta.env.VITE_AGENT_MODE === "local";
 const USE_LOCAL_AGENT = LOCAL_AGENT_REQUESTED && window.parent === window;
 
 const COPY: Partial<ChatThreadCopy> = {
@@ -44,7 +44,7 @@ const COPY: Partial<ChatThreadCopy> = {
 };
 const LOCAL_COPY: Partial<ChatThreadCopy> = {
   ...COPY,
-  emptyDescription: "Chat runs against the Agent on this machine. Alpaca application tools and skills are pending TAU issue #102, so local chat cannot perform Alpaca operations yet. No deployed Agent is used.",
+  emptyDescription: "Ask the local Alpaca Agent about your accounts, assets, bars or portfolios. It uses the Alpaca tools on this machine.",
 };
 
 /** Who talks to which Agent, in which Environment. */
@@ -87,32 +87,17 @@ export function siteAgentFrom(configuration: ProjectConfigurationResponse, viewe
 }
 
 /**
- * Reads the project configuration once the transport is ready, and who the platform requests go
+ * Uses the shared project configuration and checks who the platform requests go
  * out as: the host's person when embedded, the developer's saved session in Vite development.
  * Undefined while either is pending; null when the assistant stays hidden, including every mode
  * without a platform session (direct production visits and end-to-end builds).
  */
 export function useSiteAgent(
-  transport: ApiTransport | null,
+  configuration: ProjectConfigurationResponse | null | undefined,
   platformRequests: PlatformRequestChannel | null,
   hostUserUid: string | null | undefined,
 ): AssistantAgent | null | undefined {
-  const [configuration, setConfiguration] = useState<ProjectConfigurationResponse | null | undefined>(undefined);
   const [localUserUid, setLocalUserUid] = useState<string | null | undefined>(undefined);
-
-  useEffect(() => {
-    if (LOCAL_AGENT_REQUESTED || !transport || !platformRequests) return;
-    const controller = new AbortController();
-    loadProjectConfiguration(transport, controller.signal).then(
-      (value) => {
-        if (!controller.signal.aborted) setConfiguration(value);
-      },
-      () => {
-        if (!controller.signal.aborted) setConfiguration(null);
-      },
-    );
-    return () => controller.abort();
-  }, [transport, platformRequests]);
 
   useEffect(() => {
     if (LOCAL_AGENT_REQUESTED || platformRequests?.kind !== "local") return;
@@ -195,7 +180,7 @@ function AlpacaAgentRail({ mode }: { mode: "docked" | "overlay" }) {
   const state = useContext(AssistantContext);
   if (!state?.agent) return null;
   return (
-    <ChatRail title="Alpaca Agent" subtitle={"source" in state.agent ? "Local runtime · Alpaca tools pending TAU #102" : "Alpaca Connectors assistant"} mode={mode} onClose={state.close}>
+    <ChatRail title="Alpaca Agent" subtitle={"source" in state.agent ? "Local runtime · Local Alpaca tools" : "Alpaca Connectors assistant"} mode={mode} onClose={state.close}>
       <ChatThread copy={"source" in state.agent ? LOCAL_COPY : COPY} surface="overlay" viewer={{ uid: state.agent.userUid }} />
     </ChatRail>
   );

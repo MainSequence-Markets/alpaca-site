@@ -11,7 +11,7 @@ import {
 } from "@dev-mainsequence/command-center-sdk/theme";
 import { useEffect, useMemo, useState } from "react";
 
-import { readApiResponse, type ApiTransport } from "./api";
+import { ApiResponseError, readApiResponse, type ApiTransport } from "./api";
 
 const CHANNEL = "mainsequence.alpaca-connectors" as const;
 const FASTAPI_RELEASE_UID = import.meta.env.VITE_FASTAPI_RESOURCE_RELEASE_UID?.trim();
@@ -72,8 +72,24 @@ function createDirectTransport(): ApiTransport {
   return {
     async request<T>(path: string, init?: RequestInit) {
       assertRelativeApiPath(path);
-      const response = await fetch(new URL(path, baseUrl), init);
-      return readApiResponse<T>(response);
+      for (let attempt = 0; ; attempt++) {
+        const response = await fetch(new URL(path, baseUrl), init);
+        try {
+          return await readApiResponse<T>(response);
+        } catch (error) {
+          if ((init?.method ?? "GET") !== "GET" || attempt >= 3 ||
+              !(error instanceof ApiResponseError) || error.status !== 503 ||
+              error.code !== "dependency_starting" || !error.retryable ||
+              !Number.isFinite(error.retryAfterMs) || error.retryAfterMs > 15000) throw error;
+          await new Promise<void>((done, reject) => {
+            const signal = init?.signal;
+            signal?.throwIfAborted();
+            const timer = setTimeout(() => { signal?.removeEventListener("abort", cancel); done(); }, Math.max(250, error.retryAfterMs));
+            function cancel() { clearTimeout(timer); reject(signal?.reason); }
+            signal?.addEventListener("abort", cancel, { once: true });
+          });
+        }
+      }
     },
   };
 }

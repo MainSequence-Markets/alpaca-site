@@ -1,3 +1,4 @@
+import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
 import { ApplicationStatusScreen } from "@dev-mainsequence/command-center-sdk/feedback";
 import {
   ApplicationCard,
@@ -41,7 +42,7 @@ import {
   type SignalObservationAsset,
   type SignalObservations,
 } from "./api";
-import { LOOKUP_LIMIT, accountLabel, accountName, useAccountLookup } from "./lookups";
+import { readPages, LOOKUP_LIMIT, accountLabel, accountName, useAccountLookup } from "./lookups";
 import { RequestErrorDialog, RequestProgressDialog } from "./requestFeedback";
 
 type MutationState =
@@ -51,7 +52,7 @@ type MutationState =
   | { state: "success"; message: string };
 
 /** The latest observations the detail shows, newest first. */
-const WEIGHT_OBSERVATION_LIMIT = 5;
+const WEIGHT_OBSERVATION_LIMIT = 100;
 
 function formatError(error: unknown): string {
   if (error instanceof DOMException && error.name === "AbortError") return "Request cancelled.";
@@ -64,13 +65,12 @@ function formatDateTime(value: string | null): string {
   return Number.isNaN(timestamp.valueOf()) ? value : timestamp.toLocaleString();
 }
 
+const weightFormatter = new Intl.NumberFormat(undefined, {
+  style: "percent", maximumFractionDigits: 4, minimumFractionDigits: 2,
+});
+
 function formatWeight(value: number | null | undefined): string {
-  if (value === null || value === undefined) return "—";
-  return new Intl.NumberFormat(undefined, {
-    style: "percent",
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-  }).format(value);
+  return value == null ? "—" : weightFormatter.format(value);
 }
 
 function formatFollowers(count: number): string {
@@ -170,11 +170,17 @@ interface WeightRow extends SignalObservationAsset {
 }
 
 function SignalWeights({ observations }: { observations: SignalObservations }) {
-  const timeIndexes = useMemo(() => [...observations.time_indexes].reverse(), [observations.time_indexes]);
-  const rows = useMemo<WeightRow[]>(() => observations.assets.map((asset) => ({
+  const [layout, setLayout] = useState("dates");
+  const [count, setCount] = useState(100);
+  const [search, setSearch] = useState("");
+  const filtered = useMemo(() => observations.assets.filter(asset =>
+    [asset.symbol, asset.name, asset.asset_identifier].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())),
+  ), [observations.assets, search]);
+  const timeIndexes = useMemo(() => [...observations.time_indexes].reverse().slice(0, count), [observations.time_indexes, count]);
+  const rows = useMemo<WeightRow[]>(() => filtered.map((asset) => ({
     ...asset,
     latestFirst: [...asset.weights].reverse(),
-  })), [observations.assets]);
+  })), [filtered]);
   const columns = useMemo<ResourceColumnDefinition<WeightRow, ReactNode>[]>(() => [
     {
       id: "asset",
@@ -200,17 +206,40 @@ function SignalWeights({ observations }: { observations: SignalObservations }) {
   if (observations.observation_count === 0) {
     return <p className="muted">The application has not published weights to this signal yet.</p>;
   }
-  return (
+  return <>
+    <div className="form-grid">
+      <Field label="Asset search"><Input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Ticker or name" /></Field>
+      <Label className="field">Observation window<select value={count} onChange={event => setCount(Number(event.target.value))}>
+        {[5, 25, 100].map(size => <option value={size} key={size}>Last {size}</option>)}
+      </select></Label>
+      <Label className="field">Rows<select value={layout} onChange={event => setLayout(event.target.value)}>
+        <option value="dates">Observation dates</option><option value="assets">Assets</option>
+      </select></Label>
+    </div>
+    {!rows.length ? <p>No matching assets.</p> : layout === "dates" ?
+      <div className="observation-grid" tabIndex={0} role="region" aria-label="Weight history">
+        <table>
+          <thead><tr><th scope="col">Observation time (UTC)</th>{rows.map(row =>
+            <th key={row.asset_identifier} scope="col" title={row.name ?? row.asset_identifier}>{row.symbol ?? row.asset_identifier}</th>
+          )}</tr></thead>
+          <tbody>{timeIndexes.map((date, index) => <tr key={date}>
+            <th scope="row">{new Date(date).toISOString().replace("T", " ")}</th>
+            {rows.map(row => <td key={row.asset_identifier}>{formatWeight(row.latestFirst[index])}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </div> :
     <DataTable
       columns={columns}
       getId={(row) => row.asset_identifier}
       items={rows}
       presentation="auto"
-    />
-  );
+    />}
+  </>;
 }
 
-function SignalPortfolios({ portfolios }: { portfolios: PortfolioConfiguration[] }) {
+type OpenPortfolio = (item: PortfolioConfiguration) => void;
+
+function SignalPortfolios({ portfolios, onPortfolio }: { portfolios: PortfolioConfiguration[]; onPortfolio: OpenPortfolio }) {
   const columns = useMemo<ResourceColumnDefinition<PortfolioConfiguration, ReactNode>[]>(() => [
     {
       id: "name",
@@ -247,18 +276,21 @@ function SignalPortfolios({ portfolios }: { portfolios: PortfolioConfiguration[]
       columns={columns}
       getId={(portfolio) => portfolio.uid}
       items={portfolios}
+      onActivateRow={onPortfolio}
       presentation="auto"
     />
   );
 }
 
 function SignalDetail({
+  onPortfolio,
   definition,
   accounts,
   transport,
   onBack,
 }: {
   definition: SignalDefinition;
+  onPortfolio: OpenPortfolio;
   accounts: ReadonlyMap<string, Account>;
   transport: ApiTransport;
   onBack: () => void;
@@ -281,15 +313,16 @@ function SignalDetail({
         signalDefinitionWeightsPath(definition.uid, WEIGHT_OBSERVATION_LIMIT),
         controller.signal,
       ),
-      api.get<ResourceCollection<PortfolioConfiguration>>(
+      readPages<PortfolioConfiguration>(api,
         `${API_ENDPOINTS.portfolioConfigurations}?limit=${LOOKUP_LIMIT}&offset=0&ordering=name&signal_definition_uid=${encodeURIComponent(definition.uid)}`,
         controller.signal,
       ),
     ])
       .then(([loaded, weights, followers]) => {
+        if (controller.signal.aborted) return;
         setCurrent(loaded);
         setObservations(weights);
-        setPortfolios(followers.items);
+        setPortfolios(followers);
       })
       .catch((requestError: unknown) => {
         if (!controller.signal.aborted) setError(formatError(requestError));
@@ -324,9 +357,9 @@ function SignalDetail({
         />
       ) : undefined}
       headerActions={(
-        <button className="button button--secondary" type="button" onClick={onBack}>
+        <Button variant="secondary" type="button" onClick={onBack}>
           Back to signals
-        </button>
+        </Button>
       )}
       summary={(
         <EntitySummary
@@ -370,7 +403,7 @@ function SignalDetail({
             <SignalWeights observations={observations} />
           </ApplicationCard>
           <ApplicationCard header={<h2>Portfolios that follow it</h2>}>
-            <SignalPortfolios portfolios={portfolios} />
+            <SignalPortfolios portfolios={portfolios} onPortfolio={onPortfolio} />
           </ApplicationCard>
           <aside className="workflow-guidance" aria-label="Where the weights come from">
             <Info aria-hidden="true" size={18} />
@@ -382,7 +415,7 @@ function SignalDetail({
   );
 }
 
-export function SignalsPage({ transport }: { transport: ApiTransport }) {
+export function SignalsPage({ transport, onPortfolio, initialSignal }: { transport: ApiTransport; onPortfolio: OpenPortfolio; initialSignal?: SignalDefinition }) {
   const api = useMemo(() => createApiClient(transport), [transport]);
   const accountLookup = useAccountLookup(transport);
   const definition = useMemo(
@@ -391,7 +424,7 @@ export function SignalsPage({ transport }: { transport: ApiTransport }) {
   );
   const [accountFilter, setAccountFilter] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const [selected, setSelected] = useState<SignalDefinition | null>(null);
+  const [selected, setSelected] = useState<SignalDefinition | null>(initialSignal ?? null);
   const [editing, setEditing] = useState<SignalDefinition | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -507,21 +540,17 @@ export function SignalsPage({ transport }: { transport: ApiTransport }) {
           <ApplicationCard header={<h2>Rename signal</h2>}>
             <form className="workflow-form" onSubmit={save}>
               <div className="form-grid">
-                <label className="field">Name
-                  <input value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
-                </label>
-                <label className="field">Application key
-                  <input readOnly value={editing.key} />
-                  <span>The key is the application&apos;s and never changes.</span>
-                </label>
-                <label className="field field--wide">Description <span>Optional</span>
-                  <textarea rows={2} value={description} onChange={(event) => setDescription(event.target.value)} disabled={busy} />
-                </label>
+                <Field label="Name">
+                  <Input value={name} onChange={(event) => setName(event.target.value)} disabled={busy} /></Field>
+                <Field label="Application key" description="The key is the application&apos;s and never changes.">
+                  <Input readOnly value={editing.key} /></Field>
+                <Field className="field--wide" label="Description" description="Optional">
+                  <Textarea rows={2} value={description} onChange={(event) => setDescription(event.target.value)} disabled={busy} /></Field>
               </div>
               {Object.keys(changes).length === 0 ? <p className="form-note" role="status">No changes to save.</p> : null}
               <div className="form-actions">
-                <button className="button button--primary" type="submit" disabled={!canSave}>Save changes</button>
-                <button className="button button--secondary" type="button" onClick={closeForm} disabled={busy}>Cancel</button>
+                <Button variant="primary" type="submit" disabled={!canSave}>Save changes</Button>
+                <Button variant="secondary" type="button" onClick={closeForm} disabled={busy}>Cancel</Button>
               </div>
               <div className="workflow-guidance">
                 <Info aria-hidden="true" size={18} />
@@ -544,13 +573,14 @@ export function SignalsPage({ transport }: { transport: ApiTransport }) {
           <section className="action-result" aria-live="polite">
             <div className="section-heading">
               <h3>{mutation.message}</h3>
-              <span className="status-pill status-pill--success">Complete</span>
+              <Badge variant="success">Complete</Badge>
             </div>
           </section>
         ) : null}
 
         {selected ? (
           <SignalDetail
+            onPortfolio={onPortfolio}
             definition={selected}
             accounts={accountLookup.byUid}
             transport={transport}

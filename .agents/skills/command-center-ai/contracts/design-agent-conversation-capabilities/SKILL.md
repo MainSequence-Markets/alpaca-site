@@ -16,7 +16,8 @@ guide is `docs/conversation-contract.md` in the installed package.
   canonical session record (its provider, model, and thinking), the person's user uid, the
   application's `context`, and the run configuration. The conversation lives in the session, not in
   the request.
-- The engine sends only after the Agent has answered `GET {rpc_url}/api/chat`.
+- The engine sends only when the platform's runtime decision admits a message. It asks the Agent
+  `GET {rpc_url}/api/chat` only for "Check again", after a message could not reach it.
 - "Stop" calls `POST {rpc_url}/api/chat/session/cancel` with the reason `user_requested`; a stopped
   run is not an error, and the cut-short answer stays cut short.
 
@@ -48,8 +49,10 @@ or HTTP status. Other failure codes are not reclassified as timeouts.
 
 - **Errors**: an `error` frame's `errorText` is shown as the turn's error, with "Send again". Put the
   provider's reason in `errorText` and never the raw provider response.
-- **Notices**: readiness and the platform's runtime notices (starting, waking, updating, blocked)
-  are drawn by the thread from the platform's decisions, not from the answer.
+- **Notices**: the thread shows readiness and runtime notices from the platform's decisions. A
+  decision with `can_submit: false` and finite `retry_after_ms` is transient, including
+  `unavailable` while the platform confirms a new revision. The engine follows the retry hint
+  before sending a message already held for admission.
 
 ## What The Thread Does Not Draw
 
@@ -71,7 +74,12 @@ answers so the text and the tool calls tell the story on their own.
   Agent's with its icon, and labels actors when several take part.
 - Agent names are shown as the platform stores them; the thread does not shorten or rewrite them.
 - An Agent's icon comes from the platform's agent icon projection for the Environment, as a
-  theme-following mask or a colour image, with a robot as the fallback. During a live turn the avatar
+  theme-following mask or a colour image, with a robot as the fallback. A colour icon may be an
+  animated pixel-art sprite: it moves only in the rail header, the connecting stage and while its
+  Agent works, shows its first frame everywhere else and under reduced motion, and keeps sharp
+  pixels when the platform marks it pixelated. While the Agent works, those places show the pose
+  the Agent declares for the application whose tool runs, or its `working`, `thinking` or `error`
+  pose. During a live turn the avatar
   is the robot until the next reload; that is reported to the package's owner.
 
 ## The Session Around The Answers

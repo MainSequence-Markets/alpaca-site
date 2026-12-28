@@ -16,12 +16,25 @@ a configuration only chooses which assets that profile prices. The list's **Acco
 **Portfolio** columns show each configuration's parent, and the **Belongs to** filter narrows the
 list to the bars feeds of accounts or to the portfolios' own (the API's `portfolio_owned`).
 
+## Preview and update
+
+Select a row to resolve the current asset scope. The shared table's row count and date range
+cover every asset in that profile. Select a ticker to see its own latest close time, OHLC prices
+and volume. The date range is inclusive in UTC. Use **Older** and **Newer** to page through results.
+
+**Update bars** submits a Job for the saved configuration. Its scope is resolved again at runtime.
+The observation filters affect only the view. A run can be queued before work starts. The page
+follows the JobRun until it finishes and refreshes the prices. **Check status** reads the existing
+run without submitting a second Job.
+
 ## Bars feeds
+
+Choose **Create bars feed** to open the form.
 
 The form creates bars feeds. Every feed requires:
 
 - a name and a registered Alpaca account;
-- exactly one of the feed sources: latest account holdings, or explicit registered Asset UIDs;
+- exactly one of the feed sources: latest account holdings, or selected registered assets;
 - one migrated `frequency/feed/adjustment` profile;
 - an enabled or disabled status; and
 - whether the daily bars update includes it (**Include in the daily bars update**); a feed left out
@@ -40,9 +53,9 @@ by Alpaca are not selectable until their exact `frequency/feed/adjustment` stora
 been migrated.
 
 For **Latest account holdings**, resolution uses the newest persisted holdings snapshot in the
-inclusive trailing 30-day window. It does not capture a fresh snapshot as a side effect. Capture
-holdings separately when a newer snapshot is required. For **Explicit assets**, enter Main Sequence
-Asset UIDs separated by commas, spaces, or lines.
+inclusive trailing 30-day window. It does not capture a fresh snapshot as a side effect. Use **Sync holdings** in Accounts when
+you need a newer snapshot. For **Explicit assets**, search by ticker or name and select one or
+more registered assets. The site submits their UIDs.
 
 The create body, also sent whole by a feed's **Save changes**, has exactly the connector's fields,
 with `asset_uids` empty for latest account holdings:

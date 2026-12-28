@@ -7,6 +7,7 @@ export const API_ENDPOINTS = {
   accountDiscovery: "/v1/accounts/discovery",
   accountRegistrationPreflight: "/v1/accounts/registration/preflight",
   accountKeyRequests: "/v1/accounts/key-requests",
+  datasets: "/v1/market-data/datasets",
   barConfigurations: "/v1/market-data/bar-configurations",
   barConfigurationDiscovery: "/v1/market-data/bar-configurations/discovery",
   portfolioConfigurations: "/v1/portfolio-configurations",
@@ -261,6 +262,7 @@ export interface AssetRegistrationExecuteResponse {
   request: AssetRegistrationRequest;
   plan_summary: Record<string, unknown>;
   resolution_summary: Record<string, unknown>;
+  registered_assets: {symbol: string; uid: string; unique_identifier: string; alpaca_asset_id: string; name: string | null; tradable: boolean | null; fractionable: boolean | null}[];
   assets_by_symbol: Record<string, string>;
   existing_asset_uids_by_symbol: Record<string, string>;
   created_asset_uids_by_symbol: Record<string, string>;
@@ -420,8 +422,8 @@ export function formatSharedJobSchedule(job: ConfigurationJob | null): string {
   return "No schedule";
 }
 
-/** The shared portfolio Job's answer to `POST .../actions/run`: the JobRun it started. */
-export interface PortfolioJobRunAccepted {
+/** Shared 202 response for portfolio runs and bars updates. */
+export interface JobRunAccepted {
   configuration_uid: string;
   job_uid: string;
   job_run_uid: string;
@@ -430,11 +432,7 @@ export interface PortfolioJobRunAccepted {
   poll_after_ms: number;
 }
 
-/**
- * The connector's only rebalance strategy (connector ADR 0009): at each selected persisted
- * calendar event it executes the portfolio's latest weights given at or before that event.
- */
-export type PortfolioRebalanceStrategy = "calendar_event_signal";
+export type PortfolioRebalanceStrategy = "immediate_signal" | "calendar_event_signal";
 export type PortfolioRebalanceEvent = "market_open" | "market_close";
 export type PortfolioRebalanceCadence = "every_session" | "weekly";
 
@@ -460,6 +458,7 @@ export interface PortfolioRebalanceCalendarEvent {
 }
 
 export interface PortfolioRebalanceConfiguration extends PortfolioRebalanceCalendarEvent {
+  portfolio_configuration_uid: string | null;
   uid: string;
   name: string;
   description: string | null;
@@ -469,7 +468,7 @@ export interface PortfolioRebalanceConfiguration extends PortfolioRebalanceCalen
 }
 
 /** Create body, also sent whole as the edit PATCH; the API rejects any other field. */
-export interface PortfolioRebalanceConfigurationWriteRequest extends PortfolioRebalanceCalendarEvent {
+export interface PortfolioRebalanceConfigurationWriteRequest extends Partial<PortfolioRebalanceCalendarEvent> {
   name: string;
   description: string | null;
   strategy: PortfolioRebalanceStrategy;
@@ -481,6 +480,7 @@ export interface PortfolioRebalanceConfigurationWriteRequest extends PortfolioRe
  * owner, the account's owner, may change, pause, or delete it; the API answers anyone else 403.
  */
 export interface PortfolioConfiguration {
+  key: string | null;
   uid: string;
   name: string;
   description: string | null;
@@ -527,6 +527,7 @@ export interface PortfolioDeleteResponse {
   configuration_uid: string;
   deleted: boolean;
   portfolio: { uid: string | null; unique_identifier: string; state: "retired" | "absent"; retired_at: string | null };
+  rebalance_configuration: { uid: string; state: "deleted" | "followed" } | null;
   signal_definition?: { uid: string; state: "deleted" | "followed" | "failed" } | null;
   signal?: { uid: string; state: "deleted" | "kept" } | null;
 }
@@ -612,6 +613,10 @@ export interface PortfolioProvidedWeights {
 }
 
 export interface PortfolioConfigurationDetail extends PortfolioConfiguration {
+  first_rebalance_at: string | null;
+  first_rebalance_recorded: boolean;
+  weights_effective_at: string | null;
+  weights_effective_recorded: boolean;
   provided_weights: PortfolioProvidedWeights | null;
   linked_bars: PortfolioLinkedBars;
   linked_rebalance: PortfolioLinkedRebalance;
@@ -657,7 +662,7 @@ export interface SignalObservationAsset {
   asset_identifier: string;
   symbol: string | null;
   name: string | null;
-  /** One weight per entry of `time_indexes`; null where the asset was not in that observation. */
+  /** Each value corresponds to its time index. Preserve reported zeros and nulls. */
   weights: (number | null)[];
 }
 
@@ -672,6 +677,72 @@ export interface SignalObservations {
   assets: SignalObservationAsset[];
 }
 
+export interface JobRun {
+  uid: string;
+  status: string;
+  configuration_uid: string | null;
+  execution_start: string | null;
+  execution_end: string | null;
+  logs_url: string | null;
+}
+
+export interface JobRunStatus extends JobRun {
+  error: { code: string; message: string; retryable: boolean } | null;
+}
+
+export interface PortfolioRun extends JobRun {
+  failure_message: string | null;
+  first_rebalance: { rebalanced: boolean; first_rebalance_at: string | null; message: string | null } | null;
+}
+
+export interface AccountSync {
+  status: string;
+  steps: { key: string; label: string; status: string; message: string | null }[];
+  error: { message: string; retryable: boolean } | null;
+  result: {
+    time_index: string;
+    holdings_rows: number;
+    holdings_set_uid: string | null;
+    allocation_applied: boolean;
+    position_set_uid: string | null;
+    lines: Record<string, unknown>[];
+    allocation_deferred: {
+      message: string;
+      portfolios: { portfolio_uid: string; first_rebalance_at: string | null; recorded: boolean }[];
+    } | null;
+  } | null;
+}
+
+export interface MarketDataset {
+  uid: string;
+  frequency_id: string;
+  feed: string;
+  adjustment: string;
+  row_count: number;
+  earliest_observation: string | null;
+  latest_observation: string | null;
+}
+
+export interface BarResolution {
+  configuration: BarConfiguration;
+  dataset: MarketDataset;
+  asset_count: number;
+  asset_identifiers: string[];
+  asset_uids: string[];
+  source_snapshot: Record<string, unknown> | null;
+}
+
+export interface BarObservation {
+  time_index: string;
+  asset_identifier: string;
+  open_time: string;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number | null;
+}
+
 export interface ApiTransport {
   request<T>(path: string, init?: RequestInit): Promise<T>;
 }
@@ -681,11 +752,16 @@ export class ApiResponseError extends Error {
   /** Stable error code from a `{"detail": {"code", "message"}}` body, when present. */
   readonly code: string | null;
 
-  constructor(status: number, message: string, code: string | null = null) {
+  readonly retryAfterMs: number;
+  readonly retryable: boolean;
+
+  constructor(status: number, message: string, code: string | null = null, retryAfterMs = 1000, retryable = false) {
     super(message);
     this.name = "ApiResponseError";
     this.status = status;
     this.code = code;
+    this.retryAfterMs = retryAfterMs;
+    this.retryable = retryable;
   }
 }
 
@@ -731,6 +807,8 @@ export async function readApiResponse<T>(response: Response): Promise<T> {
       response.status,
       readErrorDetail(payload) ?? `The API request failed with status ${response.status}.`,
       readErrorCode(payload),
+      Number(response.headers.get("Retry-After") || 1) * 1000,
+      isRecord(payload) && isRecord(payload.detail) && payload.detail.retryable === true,
     );
   }
   return payload as T;

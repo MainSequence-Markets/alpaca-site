@@ -1,7 +1,7 @@
 # Assets
 
-The Assets page registers explicitly selected Alpaca symbols such as `AAPL`, `MSFT`, and `NVDA`.
-It registers exactly those symbols and never expands one into others.
+The page opens on registered assets. Select **Register assets** and choose the account whose keys will resolve your symbols.
+The connector registers exactly those symbols and never expands one into others.
 
 Asset registration requires an active registered Alpaca account. The page sends only its Account UID; the
 API opens that account's stored, encrypted keys in its own process (connector ADR 0017) and never
@@ -29,3 +29,6 @@ Both planning and execution start with `POST /v1/assets/registration/operations`
 `GET /v1/assets/registration/operations/{operation_uid}` until the stored status is `succeeded` or
 `failed`. Execution can create missing Main Sequence assets. If you edit any input after planning,
 build a new plan before execution.
+
+After execution the result lists the assets returned by registration, including their trading and
+fractional-share flags when available. A non-tradable asset can still be registered.

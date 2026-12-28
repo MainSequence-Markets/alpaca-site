@@ -29,18 +29,18 @@ This repository is the Command Center static-site application for the Alpaca Con
   `platformRequestProxy()`.
 - The site-owned full local launch is `npm run dev:stack` (`scripts/dev-stack.mjs`), also used by
   `.vscode/launch.json` and `.claude/launch.json`. It starts Vite, the sibling connector API, a
-  restricted TAU local Agent and local SQLite MetaTables. Never initialize or migrate automatically,
-  replace occupied site/API/Agent ports, or stop a pre-existing shared MetaTables service.
+  restricted TAU local Agent, the sibling Markets API and local SQLite MetaTables. Never initialize or migrate automatically,
+  replace occupied site/API/Markets/Agent ports, or stop a pre-existing shared MetaTables service.
 - In standalone Vite development only, explicit `VITE_AGENT_MODE=local` selects the AI SDK's
   `createLocalAgentSource` and SDK `localAgentProxy`; local chat does not resolve a platform Agent,
   Environment or session. Keep the normal embedded/production contract unchanged. Unavailability
-  is an error, never a deployed-service fallback. Do not add an adapter or enable generic tools to
-  work around TAU's local application-MCP gap (ms-tau-sdk issue #102).
+  is an error, never a deployed-service fallback. Use TAU's native local MCP configuration with only
+  the loopback Alpaca API. Keep generic and platform tools disabled.
 
 ## Current API surfaces
 
 - Assets: exact-symbol registration planning and execution, with polling of the API's
-  persisted operation and ordered step status.
+  persisted operation and ordered step status. Open the form on demand.
 - Accounts: create, list, update, remove keys, and delete Alpaca accounts. Users type the Alpaca API
   key and secret key; the API validates them and stores them encrypted on the account row (connector
   ADR 0017, superseding the managed Secrets of ADR 0011). Responses carry `credential_source`,
@@ -49,6 +49,8 @@ This repository is the Command Center static-site application for the Alpaca Con
   in a URL, browser storage, persisted view state, or logs. Remove keys clears only the keys;
   Delete shows the connector's delete preflight and deletes the account with everything it owns,
   sending the exact `confirm=DELETE <account uid>` (connector ADR 0028).
+- Account detail loads the latest snapshot on click. History and sync are explicit actions.
+  A captured snapshot can be waiting for allocation. Show the terminal operation and its steps.
 - Agent key requests: the Accounts page lists the signed-in person's pending requests from the
   Alpaca Agent (`GET /v1/accounts/key-requests`, connector ADR 0015). Enter keys opens the
   registration or rotation form with the request's settings fixed and sends its `key_request_uid`
@@ -62,7 +64,8 @@ This repository is the Command Center static-site application for the Alpaca Con
   with an already-migrated market-data profile. A portfolio's own configuration (`portfolios`)
   comes and goes with its portfolio: edit it without its account or source, never delete it. A
   `portfolios` feed of an account keeps its source when edited. Never block what the connector
-  allows; mirror its refusals only.
+  allows; mirror its refusals only. Resolve on selection and update only on request.
+  Track accepted Bars and portfolio runs through their JobRun status paths.
 - Portfolios: the connector keeps only portfolios built from weights an application provides
   (decided 2026-11-17, connector ADR 0024); each belongs to one account and follows one of its
   signals (connector ADR 0028). Creating a portfolio or a signal and giving weights are the
@@ -74,10 +77,9 @@ This repository is the Command Center static-site application for the Alpaca Con
   portfolio, are the owner's: the connector names no owner and answers anyone else 403, which the
   site reads as "Only the portfolio's owner can do this." The details page shows the shared Job's
   schedule read-only and never writes schedule or compute settings.
-- Rebalance configurations: `calendar_event_signal` policies (connector ADR 0009). New ones use the
-  NYSE calendar's `regular` session; the form sends every calendar-event field (market event,
-  signed offset in seconds, cadence, weekday); the connector rejects unknown fields with 422.
-  Browser tests assert the exact create and edit bodies.
+- Rebalance configurations support `calendar_event_signal` and `immediate_signal`.
+  Preserve the session and calendar. Send event, offset, cadence and weekday only for the
+  calendar strategy. Browser tests assert the exact create and edit bodies.
 - Documentation: project-wide capability and configuration reference, plus workflow and technical
   guidance. Documentation is a footer application in the SDK navigation rail, not an application
   page or a custom link outside the rail.

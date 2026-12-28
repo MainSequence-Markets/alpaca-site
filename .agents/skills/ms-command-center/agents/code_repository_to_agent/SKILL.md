@@ -19,8 +19,7 @@ requirements. Verify that the installed Tau version supports this registration
 and delegation contract; backend bootstrap data alone does not install the tools.
 
 Use this skill to turn an existing Main Sequence CodeRepository into a
-repository-backed Harness Agent. Start with `code-repository-design` to obtain
-an accepted architecture and CodeRepository Blueprint when design work remains.
+repository-backed Harness Agent.
 
 The calling agent inspects and edits the repository. MCP supplies platform
 meaning and approved operations.
@@ -33,9 +32,13 @@ ResourceRelease when it applies the repository workflow. The runtime library
 installed by the project owns its own application layout, startup, configuration,
 local-development, and debugging instructions.
 
-Each CodeRepositoryBranch owns at most one Harness Agent. The branch supplies
+A CodeRepositoryBranch may declare several Harness Agents, one per
+`harness_agent` resource key, built from the same code. The branch supplies
 the source, dependency lock, indexed application resource, code repository image,
-commit, Organization, and Organization Environment.
+commit, Organization, and Organization Environment. To give an Agent a narrower
+role, declare its own `spec.agent_card` and select its system prompt, skills and
+extensions from `.tau/` with `spec.runtime_resources`; only one Agent of a
+branch reads `.agents/agent_card.json`.
 
 The backend derives runtime identity and deployment state. The workflow result
 returns the created Agent UID and ResourceRelease UID. The project lock selects
@@ -108,9 +111,13 @@ come from repository-owned skill directories outside both managed namespaces.
    sync` only refreshes dependency files and does not commit or push.
 10. For deployment work, use `code-repository-workflows` to add one `kind: harness_agent` declaration
    for the branch and validate it through Django.
-   Do not create a health or readiness route: the common launcher supplies
-   `GET /ms-health-deployment`, and `ms-tau-sdk` registers its predicate
-   automatically.
+   Do not create a health or readiness route: `ms-tau-sdk`'s `create_app()`
+   answers `GET /ms-health-deployment` with its readiness predicate. The
+   platform starts the declared file's `app` with
+   `python -m uvicorn <module>:app --host 0.0.0.0 --port 8000`, where
+   `<module>` is the dotted `source_path` (`api/main.py` is `api.main`), so
+   the file must keep `app = create_app()` at module level and the repository
+   must use an `ms-tau-sdk` version that answers that path.
 11. Commit the repository changes, push the branch, and observe the
    resulting DeploymentRun.
 12. Use `log-exploration` for the exact Agent, ResourceRelease, or DeploymentRun
@@ -219,7 +226,7 @@ capabilities, and the supported response-kind intersection.
 For accepted idle-latency requirements, record the desired replica floor and
 its resource-cost rationale in existing deployment expectations; for accepted
 throughput requirements, record the desired replica ceiling and the per-replica
-capacity it assumes. Current workflow API `2.3.0` accepts `min_scale` (`0`
+capacity it assumes. Workflow API `3.0.0` accepts `min_scale` (`0`
 through `50`, default `0`) and `max_scale` (`1` through `50`) for FastAPI and
 Harness Agents; `min_scale` never exceeds `max_scale`, and an omitted
 `max_scale` defaults to `10` for FastAPI and `5` for Harness Agents. A floor of
@@ -235,7 +242,7 @@ desired values as numeric stats, including a zero floor; Static Sites and
 unbound Agents omit them.
 
 For accepted per-replica capacity, record the number of requests one replica
-serves at once. Current workflow API `2.3.0` also accepts, for FastAPI and
+serves at once. Workflow API `3.0.0` also accepts, for FastAPI and
 Harness Agents, `container_concurrency` (`1` through `1000`, the hard limit of
 requests in flight per replica), `concurrency_target` (`1` through `1000` and at
 most `container_concurrency`, the per-replica autoscaling target) and
@@ -245,6 +252,14 @@ timeout; on update omission preserves it and explicit null resets it. An open
 WebSocket counts as one request for its whole lifetime, so a FastAPI release
 that serves WebSockets sizes `container_concurrency` for its connections too.
 Total capacity is about `max_scale` x `container_concurrency`.
+
+FastAPI and Harness Agent releases also own `scale_down_delay_seconds` (`60`
+through `3600`): how long Knative keeps replicas after the last request before
+scaling down. Creation omission uses `300` for FastAPI and `900` for Harness
+Agents; update and workflow omission preserve it. A caller that returns within
+the delay finds a warm replica, and later callers wait for a cold start. Lower
+it to save cost on a rarely used release; set `min_scale` when no cold start is
+acceptable.
 
 Use the backend-provided workflow template as the source for the current field
 shape. The deployment intent has this structure:
@@ -288,13 +303,24 @@ creates itself. Only the workflow file sets these values.
 Place plain runtime configuration values in `env_vars`. Store protected values
 through the platform's Secret and Constant facilities.
 
+To give the Agent a Command Center icon, commit an SVG, PNG or WebP file beside
+the Agent Card, for example `.agents/command-center-icon.svg`, and declare
+`command_center_icon: {path: .agents/command-center-icon.svg, rendering: color}`
+in the `harness_agent` spec. Use `rendering: mask` for a monochrome glyph that
+should follow the theme color. A small animated pixel-art sprite works as a
+`color` APNG (frame 0 is its still, at least 32 x 32 px) with
+`image_rendering: pixelated`. Add `command_center_animations` with pose sprites
+(`thinking`, `working`, `error`, or your own names) and `tools` rules that map
+each declared application to the pose its tools should show. Never put the icon, its bytes or a URL in
+`.agents/agent_card.json`.
+
 The Agent runs as its own workload User, with no access until it is granted.
 Declare the objects it needs under the resource's `access`, or grant them by
 hand; the code-repository-workflows skill (Workload Identity, Declared Access)
 explains both. An Agent accesses Secrets through ordinary effective-user permissions.
-Anyone with edit on the Agent can change code that uses its access; granting
-access therefore trusts those editors. Its backing release follows the Agent's
-sharing. Read `resource-release` Runtime authentication and recovery before
+Anyone who holds `editor` or `owner` on the Agent can change code that uses its
+access; giving access therefore trusts those editors. Its backing release
+follows the Agent's policies and takes none of its own. Read `resource-release` Runtime authentication and recovery before
 upgrading or redeploying pinned runtime SDK dependencies.
 
 ## Validation

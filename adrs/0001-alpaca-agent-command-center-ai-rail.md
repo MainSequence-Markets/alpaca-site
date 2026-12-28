@@ -68,9 +68,9 @@ package inspection and fixtures alone do not prove deployed connectivity.
 
 The separately authorized full local launch uses the published SDK `localAgentProxy()` and
 AI `createLocalAgentSource()` against the Agent on this machine, without resolving a deployed
-Agent or session. Startup, a live Luna reply, and no-fallback browser checks passed. Local Alpaca
-application-MCP tools remain unavailable pending [TAU #102](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/102);
-no custom adapter or deployed-service workaround is installed. The launch and its constraints
+Agent or session. TAU's native `TAU_LOCAL_MCP_APPLICATIONS` selects the local Alpaca API.
+The supervisor checks its declared application, business skills and tool catalog and runs a
+read-only asset query. The opt-in browser test verifies that the Agent also calls that tool. The launch and its constraints
 are documented in the [README](../README.md#local-development).
 
 ## Acceptance

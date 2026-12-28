@@ -82,7 +82,14 @@ when the credentials were last updated; the account list's **Keys** column shows
 never shows key values or Secret names. Only after the row is selected does the application query
 `/v1/accounts/{account_uid}/holdings/latest`; the account collection never preloads holdings
 for every account. The embedded list is scoped to the newest immutable holdings snapshot and can
-be refreshed independently.
+be refreshed independently. Choose **View holdings history** to page through older snapshots
+with the newest first. **Show latest holdings** returns to the current snapshot.
+
+**Sync holdings** uses the saved keys and saves a new snapshot. It places no orders. When the
+account has a target, the sync also attempts allocation. If a target portfolio has yet to record
+its first rebalance, the snapshot stays saved and allocation is deferred. Check the pending
+rebalance time, then sync again after the portfolio records it. Expand **Sync steps** to check
+the result or find the failed step.
 
 ## Removing keys and deleting an account
 

@@ -9,8 +9,9 @@ import { promisify } from "node:util";
 
 const execute = promisify(execFile);
 export const SITE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const PORTS = Object.freeze({ site: 5421, api: 8321, agent: 8787 });
+export const PORTS = Object.freeze({ site: 5421, api: 8321, markets: 8322, agent: 8787 });
 const DEFAULT_BACKEND = "../alpacaconnectors-945bfddd-5f1f-4541-a87a-faea3af6271f";
+const DEFAULT_MARKETS = "../ms-markets-backend-19595f77-04e4-4418-9565-3944a58f62d4";
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 const owned = [];
 let stopping = false;
@@ -27,8 +28,14 @@ export function launchEnvironment(environment, apiRoot) {
   if (environment.MAINSEQUENCE_CALLER_AUTH_MODE === "assertion") {
     throw new Error("Unset hosted caller authentication before a local launch.");
   }
+  const env = { ...environment };
+  delete env.MARKETS_API_TOKEN;
+  delete env.MARKETS_API_RELEASE_UID;
   return {
-    ...environment,
+    ...env,
+    ALPACA_LOCAL_STACK: "1",
+    MARKETS_API_URL: `http://127.0.0.1:${PORTS.markets}`,
+    TAU_LOCAL_MCP_APPLICATIONS: JSON.stringify({ alpaca: `http://127.0.0.1:${PORTS.api}` }),
     MAINSEQUENCE_AUTH_MODE: "jwt",
     MAINSEQUENCE_CLI: resolve(apiRoot, ".venv/bin/mainsequence"),
     VITE_API_BASE_URL: `http://127.0.0.1:${PORTS.api}`,
@@ -70,6 +77,7 @@ async function requireFreePort(port) {
 async function stop(exitCode) {
   if (stopping) return;
   stopping = true;
+  console.log("[local-stack] Stopping owned services.");
   for (const child of owned) {
     if (!child.pid || child.exitCode !== null) continue;
     try { process.kill(-child.pid, "SIGTERM"); } catch { /* Already stopped. */ }
@@ -88,6 +96,7 @@ async function stop(exitCode) {
 
 function start(name, program, args, cwd, env) {
   console.log(`[local-stack] Starting ${name}`);
+  if (stopping) throw new Error("Launch canceled.");
   const child = spawn(program, args, { cwd, env, detached: true, stdio: "inherit" });
   owned.push(child);
   child.once("error", () => { console.error(`[local-stack] Could not start ${name}.`); void stop(1); });
@@ -139,20 +148,60 @@ async function apiToken(apiRoot, env) {
 }
 
 async function readJson(url, headers) {
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(5000) });
+  const response = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error(`${new URL(url).pathname} returned HTTP ${response.status}`);
   return response.json();
+}
+
+async function verifyTools(token) {
+  async function rpc(method, params = {}) {
+    const response = await fetch(`http://127.0.0.1:${PORTS.api}/mcp`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(30000),
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    if (!response.ok) throw new Error(`MCP ${method} returned HTTP ${response.status}`);
+    const { result } = await response.json();
+    if (!result || result.isError) throw new Error(`Alpaca MCP ${params.name || method} failed. Check local migrations and API logs.`);
+    return result;
+  }
+  const { tools } = await rpc("tools/list");
+  const { skills } = await rpc("skills/list");
+  const allowed = new Set([
+    "alpaca_project_state", "alpaca_query_assets", "alpaca_register_assets", "alpaca_query_accounts",
+    "alpaca_manage_account", "alpaca_account_key_request", "alpaca_query_bar_configurations",
+    "alpaca_manage_bar_configuration", "alpaca_query_rebalance_configurations",
+    "alpaca_manage_rebalance_configuration", "alpaca_query_portfolios", "alpaca_manage_portfolio",
+    "alpaca_get_job_run_status",
+  ]);
+  const business = new Set(["alpaca-account-workflow", "alpaca-asset-registration", "alpaca-portfolios", "alpaca-stock-bars"]);
+  if (tools.length !== allowed.size || !tools.every(tool => allowed.delete(tool.name)) ||
+      skills.length !== business.size || !skills.every(skill => business.delete(skill.frontmatter.name))) {
+    throw new Error("Unexpected Alpaca MCP catalog.");
+  }
+  for (const name of ["alpaca_query_assets", "alpaca_query_accounts", "alpaca_query_bar_configurations",
+    "alpaca_query_rebalance_configurations", "alpaca_query_portfolios"]) {
+    await rpc("tools/call", { name, arguments: { operation: "list", limit: 1 } });
+  }
+  await rpc("tools/call", { name: "alpaca_project_state", arguments: {} });
+  console.log(`[local-stack] MCP: ${tools.length} Alpaca tools, ${skills.length} skills, six read-only calls passed.`);
 }
 
 async function verify(apiRoot, env) {
   const runtime = await waitFor("Local MetaTables", () => localRuntime(apiRoot, env));
   const token = await apiToken(apiRoot, env);
+  await waitFor("Markets API", () => readJson(env.MARKETS_API_URL + "/health",
+    { Authorization: `Bearer ${token}` }));
   await waitFor("Alpaca API", () => readJson(`http://127.0.0.1:${PORTS.api}/health`,
     { Authorization: `Bearer ${token}` }));
   const agent = await waitFor("Local Agent", async () => {
     const health = await readJson(`http://127.0.0.1:${PORTS.agent}/health`);
     await readJson(`http://127.0.0.1:${PORTS.agent}/ready`);
     if (health.mode !== "local") throw new Error("The Agent did not report local mode.");
+    if (health.local_mcp_applications?.join(",") !== "alpaca") {
+      throw new Error("The local Agent requires exactly one MCP application (alpaca).");
+    }
     return health;
   });
   await waitFor("Vite site", async () => {
@@ -163,7 +212,7 @@ async function verify(apiRoot, env) {
   });
   console.log(`[local-stack] MetaTables: ${runtime.url}, SQLite (${runtime.data_source_uid})`);
   console.log(`[local-stack] API: http://127.0.0.1:${PORTS.api}; Agent: http://127.0.0.1:${PORTS.agent}, TAU ${agent.version}`);
-  console.log("[local-stack] Local Alpaca tools are pending TAU issue #102; no adapter or deployed fallback is installed.");
+  await verifyTools(token);
   console.log(`[local-stack] Ready: http://127.0.0.1:${PORTS.site}`);
 }
 
@@ -173,18 +222,29 @@ async function main() {
   const env = launchEnvironment(process.env, apiRoot);
   if (process.argv.includes("--check")) return verify(apiRoot, env);
   const node = await node24(env);
-  for (const file of [resolve(apiRoot, ".venv/bin/python"), env.MAINSEQUENCE_CLI,
+  const marketsRoot = resolve(SITE_ROOT, env.ALPACA_MARKETS_DIR || DEFAULT_MARKETS);
+  const marketsPython = resolve(marketsRoot, ".venv/bin/python");
+  for (const file of [marketsPython, resolve(marketsRoot, "api/main.py"), resolve(apiRoot, ".venv/bin/python"), env.MAINSEQUENCE_CLI,
     resolve(apiRoot, "scripts/dev_stack.sh"), resolve(SITE_ROOT, "node_modules/vite/bin/vite.js")]) {
     if (!existsSync(file)) throw new Error(`Missing ${file}; prepare the existing checkout first.`);
   }
   for (const port of Object.values(PORTS)) await requireFreePort(port);
   mkdirSync(resolve(SITE_ROOT, ".local/agent-state"), { recursive: true });
-  process.once("SIGINT", () => { void stop(0); });
-  process.once("SIGTERM", () => { void stop(0); });
+  // A terminal interrupt and npm can both signal us. Keep the handlers installed
+  // until shutdown finishes so a second signal cannot strand detached workers.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(signal, () => { void stop(0); });
+  }
   await apiToken(apiRoot, env);
   // Reuse the backend's existing lifecycle for its API and laptop-wide MetaTables service.
   start("local MetaTables + Alpaca API", "bash", ["scripts/dev_stack.sh", "api"], apiRoot, env);
   await waitFor("Local MetaTables", () => localRuntime(apiRoot, env));
+  start("local Markets API", marketsPython, ["-c", `
+from metatables import configure_local_client
+configure_local_client()
+import uvicorn
+uvicorn.run("api.main:app", host="127.0.0.1", port=${PORTS.markets})
+`], marketsRoot, { ...env, PYTHONPATH: marketsRoot });
   start("local Alpaca Agent", resolve(apiRoot, ".venv/bin/python"),
     ["-m", "uvicorn", "api.agent.main:app", "--host", "127.0.0.1", "--port", String(PORTS.agent)],
     apiRoot, env);

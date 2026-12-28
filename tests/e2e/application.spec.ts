@@ -3,7 +3,7 @@ import { assertCommandCenterPageLayout } from "@dev-mainsequence/command-center-
 
 test("opens Assets in the SDK navigation shell and conforms at Command Center viewports", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Register Alpaca-backed assets" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Alpaca assets", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Registered Alpaca assets" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Name" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Alpaca Asset ID" })).toBeVisible();
@@ -648,7 +648,9 @@ test("completes the Alpaca Agent's key requests on the Accounts page", async ({ 
 
 test("plans and executes asset registration through the observable operation", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Register Alpaca-backed assets" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Alpaca assets", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Build plan" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Register assets" }).click();
   await page.getByRole("button", { name: "Registered Alpaca account" }).click();
   await page.getByRole("option", { name: /Paper account/ }).click();
   await page.getByLabel("Exact Alpaca symbols", { exact: false }).fill("AAPL, NVDA");
@@ -684,6 +686,8 @@ test("creates, reads, updates, and deletes a bars feed of an account", async ({ 
 
   await page.goto("/bars");
   await expect(page.getByRole("heading", { level: 1, name: "Bars configurations" })).toBeVisible();
+  await expect(page.locator("form.workflow-form")).toHaveCount(0);
+  await page.getByRole("button", { name: "Create bars feed" }).click();
   await expect(page.getByRole("heading", { name: "Create bars feed" })).toBeVisible();
   const holdings = page.getByRole("row", { name: /Daily paper holdings/ });
   await expect(holdings).toContainText("Latest account holdings");
@@ -700,7 +704,10 @@ test("creates, reads, updates, and deletes a bars feed of an account", async ({ 
   await expect(page.getByRole("listbox", { name: "Asset source" }).getByRole("option")).toHaveCount(2);
   await expect(page.getByRole("option", { name: /Latest account holdings/ })).toBeVisible();
   await page.getByRole("option", { name: /Explicit assets/ }).click();
-  await page.getByLabel("Registered Asset UIDs").fill("asset-aapl, asset-msft");
+  await page.getByRole("button", { name: "Registered assets" }).click();
+  await page.getByRole("option", { name: /AAPL/ }).click();
+  await page.getByRole("option", { name: /MSFT/ }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Migrated Bars profile" }).click();
   await expect(page.getByRole("option", { name: /Daily · IEX · Raw \(unadjusted\)/ })).toContainText(
     "prices are not adjusted for corporate actions",
@@ -801,6 +808,7 @@ test("shows bars request failures in a dismissible modal", async ({ page }) => {
   });
 
   await page.goto("/bars");
+  await page.getByRole("button", { name: "Create bars feed" }).click();
   await page.getByLabel("Name").fill("Broken bars request");
   await page.getByRole("button", { name: "Create feed" }).click();
 
@@ -852,7 +860,7 @@ test("loads a portfolio's details, weights, and value history only after portfol
   await expect(construction.locator("dt", { hasText: /^Assets$/ }).locator("xpath=following-sibling::dd[1]")).toHaveText("3");
   // A portfolio built from provided weights has no signal configuration to show.
   await expect(construction.getByRole("heading", { name: "Signal", exact: true })).toHaveCount(0);
-  await expect(construction.getByText("CalendarEventSignal", { exact: true })).toBeVisible();
+  await expect(construction.getByText("Calendar Event Signal", { exact: true })).toBeVisible();
   await expect(construction.getByText("NYSE · regular session", { exact: true })).toBeVisible();
   await expect(construction.getByText("At market close", { exact: true })).toBeVisible();
   await expect(construction.getByText("Every session", { exact: true })).toBeVisible();
@@ -913,7 +921,7 @@ test("runs and deletes portfolios built from provided weights and never creates 
   await expect(page.getByRole("heading", { level: 2, name: "Portfolios" })).toBeVisible();
   await expect(page.getByText("The account owner's application creates them and publishes the signals' weights", { exact: false })).toBeVisible();
   const momentum = page.getByRole("row", { name: /Daily momentum portfolio/ });
-  await expect(momentum).toContainText("CalendarEventSignal");
+  await expect(momentum).toContainText("Calendar Event Signal");
   await expect(momentum).toContainText("Paper account (paper)");
   await expect(momentum).toContainText("Momentum · momentum");
   // Creating a portfolio and giving it weights are the application's; the page offers neither.
@@ -923,7 +931,7 @@ test("runs and deletes portfolios built from provided weights and never creates 
   let row = page.getByRole("row", { name: /Quarterly value portfolio/ });
   await expect(row.getByRole("button", { name: "Edit" })).toHaveCount(0);
   await row.getByRole("button", { name: "Run now", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Quarterly value portfolio: JobRun/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Quarterly value portfolio · SUCCEEDED/ })).toBeVisible();
 
   row = page.getByRole("row", { name: /Quarterly value portfolio/ });
   await row.getByRole("button", { name: "Delete", exact: true }).click();
@@ -967,7 +975,7 @@ test("runs a portfolio not yet adopted like any other", async ({ page }) => {
   const row = page.getByRole("row", { name: /Legacy growth portfolio/ });
   await expect(row).toContainText("Not adopted");
   await row.getByRole("button", { name: "Run now", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Legacy growth portfolio: JobRun/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Legacy growth portfolio · SUCCEEDED/ })).toBeVisible();
   await row.getByText("Legacy growth portfolio", { exact: true }).click();
   // The run's result stays above the detail, so name the detail's heading exactly.
   await expect(page.getByRole("heading", { name: "Legacy growth portfolio", exact: true })).toBeVisible();
@@ -1076,15 +1084,20 @@ test("lists each account's signals and opens one with its latest weights and por
   await page.getByRole("row", { name: /Momentum/ }).getByText("Momentum", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Momentum", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Latest weights" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "AAPL" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Weight history" })).toContainText("55.00%");
+  await page.getByRole("combobox", { name: "Rows", exact: true }).selectOption("assets");
   const aapl = page.getByRole("row", { name: /AAPL/ });
   await expect(aapl).toContainText("55.00%");
   await expect(aapl).toContainText("60.00%");
   await expect(page.getByRole("row", { name: /MSFT/ })).toContainText("45.00%");
   await expect(page.getByRole("row", { name: /Daily momentum portfolio/ })).toBeVisible();
   await expect(page.getByText("weights-portfolio-config-existing", { exact: true })).toHaveCount(0);
+  await page.getByText("Daily momentum portfolio", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Historical performance" })).toBeVisible();
   expect(reads).toEqual(expect.arrayContaining([
     "/v1/signal-definitions/signal-def-momentum",
-    "/v1/signal-definitions/signal-def-momentum/weights?limit=5",
+    "/v1/signal-definitions/signal-def-momentum/weights?limit=100",
     "/v1/portfolio-configurations?limit=100&offset=0&ordering=name&signal_definition_uid=signal-def-momentum",
   ]));
 });
@@ -1138,7 +1151,7 @@ test("creates and edits a calendar-event rebalance configuration from its own po
   await page.goto("/rebalance-configurations");
   await expect(page.getByRole("heading", { level: 1, name: "Rebalance Configurations" })).toBeVisible();
   const existingRow = page.getByRole("row", { name: /NYSE close/ });
-  await expect(existingRow).toContainText("CalendarEventSignal");
+  await expect(existingRow).toContainText("Calendar Event Signal");
   await expect(existingRow).toContainText("NYSE · regular session");
   await expect(existingRow).toContainText("At market close");
   await expect(existingRow).toContainText("Every session");
@@ -1155,7 +1168,7 @@ test("creates and edits a calendar-event rebalance configuration from its own po
   await expect(form.getByRole("status")).toHaveText("Rebalances at market close of every NYSE regular session.");
 
   await form.getByLabel("Name").fill("Wednesday pre-close");
-  await form.getByLabel("Description Optional").fill("Rebalance weekly, fifteen minutes before the Wednesday close.");
+  await form.getByLabel("Description").fill("Rebalance weekly, fifteen minutes before the Wednesday close.");
   await form.getByLabel("Event offset (seconds)").fill("-90.5");
   await expect(form.getByRole("alert")).toHaveText("Enter the event offset as a whole number of seconds.");
   await expect(form.getByRole("button", { name: "Create configuration", exact: true })).toBeDisabled();
@@ -1180,10 +1193,12 @@ test("creates and edits a calendar-event rebalance configuration from its own po
     rebalance_cadence: "weekly",
     rebalance_weekday: 2,
   };
-  expect((await createRequest).postDataJSON()).toEqual(expectedRebalance);
+  const created = await createRequest;
+  expect(created.postDataJSON()).toEqual(expectedRebalance);
+  const { uid } = await (await created.response())!.json();
   await expect(page.getByRole("heading", { name: "Created Wednesday pre-close." })).toBeVisible();
   const createdRow = page.getByRole("row", { name: /Wednesday pre-close/ });
-  await expect(createdRow).toContainText("CalendarEventSignal");
+  await expect(createdRow).toContainText("Calendar Event Signal");
   await expect(createdRow).toContainText("15 min before market close");
   await expect(createdRow).toContainText("Weekly on Wednesday");
 
@@ -1194,7 +1209,7 @@ test("creates and edits a calendar-event rebalance configuration from its own po
   await form.getByLabel("Market event").selectOption("market_open");
   await form.getByLabel("Event offset (seconds)").fill("1800");
   await form.getByLabel("Cadence").selectOption("every_session");
-  const updateRequest = page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname === "/v1/portfolio-rebalance-configurations/rebalance-2");
+  const updateRequest = page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname === `/v1/portfolio-rebalance-configurations/${uid}`);
   await form.getByRole("button", { name: "Save changes", exact: true }).click();
   // The edit sends the whole body; an every-session policy stores the default weekday.
   expect((await updateRequest).postDataJSON()).toEqual({
@@ -1280,7 +1295,7 @@ test("uses delegated FastAPI credentials and applies host theme updates", async 
   await request.delete(`${E2E_API_ORIGIN}/__requests`);
   await page.goto("http://127.0.0.1:4274/");
   const application = page.frameLocator('iframe[title="Alpaca Connectors"]');
-  await expect(application.getByRole("heading", { name: "Register Alpaca-backed assets" })).toBeVisible();
+  await expect(application.getByRole("heading", { name: "Alpaca assets", exact: true })).toBeVisible();
   await expect(application.locator("html")).toHaveAttribute("data-theme-id", "main-sequence-space");
 
   // Every API request through the Command Center transport carries the delegated credential.
@@ -1363,7 +1378,7 @@ test("docks the Alpaca Agent's rail beside the page from 1400px", async ({ page,
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("http://127.0.0.1:4274/");
   const application = page.frameLocator('iframe[title="Alpaca Connectors"]');
-  await expect(application.getByRole("heading", { name: "Register Alpaca-backed assets" })).toBeVisible();
+  await expect(application.getByRole("heading", { name: "Alpaca assets", exact: true })).toBeVisible();
   const content = application.locator(".application-content");
   const fullWidth = (await content.boundingBox())?.width ?? 0;
 
@@ -1371,7 +1386,7 @@ test("docks the Alpaca Agent's rail beside the page from 1400px", async ({ page,
   const rail = application.getByRole("region", { name: "Alpaca Agent" });
   await expect(rail).toHaveAttribute("data-chat-rail", "docked");
   await expect.poll(async () => (await content.boundingBox())?.width ?? 0).toBeLessThanOrEqual(fullWidth - 540);
-  await expect(application.getByRole("heading", { name: "Register Alpaca-backed assets" })).toBeVisible();
+  await expect(application.getByRole("heading", { name: "Alpaca assets", exact: true })).toBeVisible();
 });
 
 test("hides the assistant when the API names no Alpaca Agent and keeps every page working", async ({ page, request }) => {
@@ -1379,7 +1394,7 @@ test("hides the assistant when the API names no Alpaca Agent and keeps every pag
   try {
     await page.goto("http://127.0.0.1:4274/");
     const application = page.frameLocator('iframe[title="Alpaca Connectors"]');
-    await expect(application.getByRole("heading", { name: "Register Alpaca-backed assets" })).toBeVisible();
+    await expect(application.getByRole("heading", { name: "Alpaca assets", exact: true })).toBeVisible();
     await application.getByRole("link", { name: /^Accounts/ }).click();
     await expect(application.getByRole("heading", { name: "Alpaca account registrations" })).toBeVisible();
     await expect(application.getByRole("button", { name: "Ask Alpaca Agent" })).toHaveCount(0);
@@ -1399,8 +1414,9 @@ test("authenticates local development API requests in the dev server, not the br
   });
 
   await page.goto(`${devServerOrigin}/`);
-  await expect(page.getByRole("heading", { name: "Register Alpaca-backed assets" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Alpaca assets", exact: true })).toBeVisible({ timeout: 30_000 });
 
+  await expect(page.getByRole("row", { name: /AAPL/ }).first()).toBeVisible();
   // The browser calls its own development server and never holds a token.
   expect(browserApiRequests.length).toBeGreaterThan(0);
   for (const apiRequest of browserApiRequests) {
@@ -1409,7 +1425,7 @@ test("authenticates local development API requests in the dev server, not the br
   }
   // The dev server proxy adds the session token from `mainsequence auth token` to every request.
   const requests = await fixtureRequestLog(request);
-  expect(requests.map((entry) => entry.path)).toContain("/v1/project-state/configuration");
+  expect(requests.map((entry) => entry.path)).toContain("/v1/assets");
   for (const entry of requests) {
     expect(entry.authorization).toBe("Bearer synthetic-local-session-token");
   }

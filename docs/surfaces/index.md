@@ -10,12 +10,12 @@ is grouped into three sibling applications under **Portfolios**:
 - **Assets** plans and executes provider-native Alpaca asset registration, with optional OpenFIGI enrichment.
 - **Accounts** registers and maintains Alpaca accounts from their API keys, which the API stores
   encrypted on the account; their owner can remove the keys, or delete an account with everything
-  it owns.
+  it owns. Open an account to sync holdings or browse its history.
 - **Bars** creates and maintains the bars feeds of accounts, and adjusts each portfolio's own bars
-  configuration.
+  configuration. Select a row to preview its scope, inspect historical prices and update bars.
 - **Signals** inspects each account's signals and their latest weights; the account's owner can
   rename or delete them.
-- **Rebalance Configurations** creates and maintains reusable calendar-event rebalance policies
+- **Rebalance Configurations** creates and maintains immediate and calendar-based rebalance policies
   on the NYSE regular session.
 - **Portfolios** lists, inspects, and runs each account's portfolios; a portfolio's owner can also
   pause, resume, or delete it.

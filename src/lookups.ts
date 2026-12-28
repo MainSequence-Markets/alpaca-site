@@ -10,11 +10,22 @@ import {
   type SignalDefinition,
 } from "./api";
 
-/**
- * Names for the UIDs a page shows, and the options of its pickers and filters. One page of the
- * API's maximum size is read; anything beyond it still shows by UID.
- */
 export const LOOKUP_LIMIT = 100;
+
+/** Fetch complete option sets in API-sized pages, never one request per asset. */
+export async function readPages<T>(api: ReturnType<typeof createApiClient>, path: string, signal?: AbortSignal): Promise<T[]> {
+  const [base, query] = path.split("?");
+  const params = new URLSearchParams(query);
+  params.set("limit", String(LOOKUP_LIMIT));
+  const items: T[] = [];
+  while (true) {
+    params.set("offset", String(items.length));
+    const page = await api.get<ResourceCollection<T>>(`${base}?${params}`, signal);
+    items.push(...page.items);
+    if (!page.pageInfo.hasNextPage) return items;
+    if (!page.items.length || items.length >= page.pageInfo.totalItems) throw new Error("Invalid lookup pagination.");
+  }
+}
 
 export interface Lookup<T> {
   items: T[];
@@ -31,6 +42,7 @@ function useLookup<T extends { uid: string }>(
   transport: ApiTransport,
   path: string,
   refreshKey: unknown,
+  enabled = true,
 ): Lookup<T> {
   const api = useMemo(() => createApiClient(transport), [transport]);
   const [items, setItems] = useState<T[]>([]);
@@ -38,11 +50,12 @@ function useLookup<T extends { uid: string }>(
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    api.get<ResourceCollection<T>>(path, controller.signal)
-      .then((response) => setItems(response.items))
+    readPages<T>(api, path, controller.signal)
+      .then((values) => { if (!controller.signal.aborted) setItems(values); })
       .catch((requestError: unknown) => {
         if (!controller.signal.aborted) setError(formatLookupError(requestError));
       })
@@ -50,17 +63,17 @@ function useLookup<T extends { uid: string }>(
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [api, path, refreshKey]);
+  }, [api, path, refreshKey, enabled]);
 
   const byUid = useMemo(() => new Map(items.map((item) => [item.uid, item])), [items]);
   return { items, byUid, loading, error };
 }
 
-export function useAccountLookup(transport: ApiTransport, refreshKey: unknown = 0): Lookup<Account> {
+export function useAccountLookup(transport: ApiTransport, refreshKey: unknown = 0, enabled = true): Lookup<Account> {
   return useLookup<Account>(
     transport,
     `${API_ENDPOINTS.accounts}?limit=${LOOKUP_LIMIT}&offset=0&ordering=account_name`,
-    refreshKey,
+    refreshKey, enabled,
   );
 }
 
@@ -69,12 +82,13 @@ export function useSignalDefinitionLookup(
   transport: ApiTransport,
   refreshKey: unknown = 0,
   accountUid?: string,
+  enabled = true,
 ): Lookup<SignalDefinition> {
   const accountQuery = accountUid ? `&account_uid=${encodeURIComponent(accountUid)}` : "";
   return useLookup<SignalDefinition>(
     transport,
     `${API_ENDPOINTS.signalDefinitions}?limit=${LOOKUP_LIMIT}&offset=0${accountQuery}`,
-    refreshKey,
+    refreshKey, enabled,
   );
 }
 

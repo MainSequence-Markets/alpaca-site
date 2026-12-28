@@ -1,3 +1,5 @@
+import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
+import { readPages } from "./lookups";
 import {
   ApplicationStatusScreen,
   ProgressStageList,
@@ -14,7 +16,7 @@ import {
   type ResourcePickerOption,
 } from "@dev-mainsequence/command-center-sdk/views";
 import { BookOpen, BriefcaseBusiness, ChartCandlestick, Landmark, PackageSearch, Repeat2, Signal } from "lucide-react";
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   API_ENDPOINTS,
@@ -29,11 +31,12 @@ import {
   type AssetRegistrationPlanResponse,
   type AssetRegistrationRequest,
   type ProjectConfigurationResponse,
-  type ResourceCollection,
+  type PortfolioConfiguration,
+  type SignalDefinition,
 } from "./api";
 import { useAlpacaApiTransport, type ApplicationTransportStatus } from "./transport";
 import { AccountsPage } from "./accounts";
-import { AlpacaAgentAssistant, DockedAlpacaAgentRail, useSiteAgent } from "./assistant";
+import { AlpacaAgentAssistant, DockedAlpacaAgentRail, LOCAL_AGENT_REQUESTED, useSiteAgent } from "./assistant";
 import { AssetResourceList } from "./assetResource";
 import { BarsConfigurationsPage } from "./barConfigurations";
 import { PortfoliosPage } from "./portfolios";
@@ -165,10 +168,6 @@ function transportMessage(status: ApplicationTransportStatus): string {
   return messages[status] ?? "API transport ready.";
 }
 
-function StatusPill({ tone, children }: { tone: "success" | "warning" | "neutral"; children: ReactNode }) {
-  return <span className={`status-pill status-pill--${tone}`}>{children}</span>;
-}
-
 function SummaryList({ value }: { value: Record<string, unknown> }) {
   const entries = Object.entries(value);
   if (entries.length === 0) return <p className="muted">No summary fields were returned.</p>;
@@ -261,9 +260,9 @@ function RegistrationProgress({ operation }: { operation: AssetRegistrationOpera
             <p className="eyebrow">Operation {operation.operation_uid}</p>
             <h2>Registration progress</h2>
           </div>
-          <StatusPill tone={operation.status === "succeeded" ? "success" : operation.status === "failed" ? "warning" : "neutral"}>
+          <Badge variant={operation.status === "succeeded" ? "success" : operation.status === "failed" ? "warning" : "neutral"}>
             {operation.status}
-          </StatusPill>
+          </Badge>
         </div>
       )}
     >
@@ -300,7 +299,7 @@ function ActionResult({
   errorTitle,
   onDismissError,
 }: {
-  action: ActionState<unknown>;
+  action: ActionState<AssetRegistrationPlanResponse | AssetRegistrationExecuteResponse>;
   errorTitle: string;
   onDismissError: () => void;
 }) {
@@ -328,19 +327,27 @@ function ActionResult({
     <section className="action-result" aria-live="polite">
       <div className="section-heading">
         <h3>{action.label}</h3>
-        <StatusPill tone="success">Complete</StatusPill>
+        <Badge variant="success">Complete</Badge>
       </div>
-      <pre>{JSON.stringify(action.result, null, 2)}</pre>
+      {"assets_by_symbol" in action.result && <>
+        <p>{Object.keys(action.result.created_asset_uids_by_symbol).length} created · {Object.keys(action.result.existing_asset_uids_by_symbol).length} already registered</p>
+        <ul>{action.result.registered_assets?.map(asset => <li key={asset.uid}>
+          {asset.symbol} · {asset.name ?? "No name"} · {asset.tradable == null ? "Trading status unknown" : asset.tradable ? "Tradable" : "Non-tradable"}{asset.fractionable && " · Fractional"}
+        </li>)}</ul>
+        <SymbolList label="Unresolved" values={action.result.not_registered_missing_alpaca_symbols} />
+        <WarningList warnings={action.result.warnings_by_symbol} />
+      </>}
     </section>
   );
 }
 
 function AssetsPage({ transport }: { transport: ApiTransport }) {
+  const [registering, setRegistering] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [accountsError, setAccountsError] = useState<string | null>(null);
   const [accountUid, setAccountUid] = useState("");
-  const [symbols, setSymbols] = useState("AAPL, MSFT");
+  const [symbols, setSymbols] = useState("");
   const [timeout, setTimeoutValue] = useState(30);
   const [action, setAction] = useState<ActionState<AssetRegistrationPlanResponse | AssetRegistrationExecuteResponse>>({ state: "idle" });
   const [operation, setOperation] = useState<AssetRegistrationOperationResponse | null>(null);
@@ -350,14 +357,15 @@ function AssetsPage({ transport }: { transport: ApiTransport }) {
   const api = useMemo(() => createApiClient(transport), [transport]);
 
   useEffect(() => {
+    if (!registering) return;
     const controller = new AbortController();
     setAccountsLoading(true);
     setAccountsError(null);
-    api.get<ResourceCollection<Account>>(
+    readPages<Account>(api,
       `${API_ENDPOINTS.accounts}?limit=100&offset=0&active=true&ordering=account_name`,
       controller.signal,
     )
-      .then((response) => setAccounts(response.items))
+      .then(items => { if (!controller.signal.aborted) setAccounts(items); })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setAccountsError(formatError(error));
       })
@@ -365,7 +373,7 @@ function AssetsPage({ transport }: { transport: ApiTransport }) {
         if (!controller.signal.aborted) setAccountsLoading(false);
       });
     return () => controller.abort();
-  }, [api]);
+  }, [api, registering]);
 
   const accountOptions = useMemo<ResourcePickerOption[]>(() => accounts.map((account) => ({
     value: account.uid,
@@ -463,13 +471,18 @@ function AssetsPage({ transport }: { transport: ApiTransport }) {
       <ApplicationPageStack>
         <ApplicationPageHeader
           eyebrow="Assets"
-          title="Register Alpaca-backed assets"
+          title="Alpaca assets"
           description="Use a registered Alpaca account to resolve every symbol to Alpaca's immutable asset ID before writing Main Sequence assets. OpenFIGI metadata is optional enrichment."
         />
+        <div className="form-actions"><Button type="button" disabled={busy}
+          variant={registering ? "secondary" : "primary"} onClick={() => {
+            inputsChanged(); setSymbols(""); setAccountUid(""); setRegistering(value => !value);
+          }}>{registering ? "Cancel registration" : "Register assets"}</Button></div>
+        {registering && <>
         <ApplicationCard header={<h2>Registration scope</h2>}>
           <form className="workflow-form" onSubmit={(event) => submit(event, "plan")}>
             <div className="field resource-picker-field">
-              <label id="asset-registration-account-label">Registered Alpaca account</label>
+              <Label id="asset-registration-account-label">Registered Alpaca account</Label>
               <ResourcePicker
                 ariaLabelledBy="asset-registration-account-label"
                 disabled={busy || accountsError !== null}
@@ -494,31 +507,29 @@ function AssetsPage({ transport }: { transport: ApiTransport }) {
                 <span>The API uses the selected account's stored, encrypted keys; the browser never sends or receives them.</span>
               )}
             </div>
-            <label className="field">Exact Alpaca symbols <span>Comma or space separated</span>
-              <textarea value={symbols} disabled={busy} onChange={(event) => { setSymbols(event.target.value); inputsChanged(); }} rows={3} placeholder="AAPL, MSFT, NVDA" />
-            </label>
+            <Field label="Exact Alpaca symbols" description="Comma or space separated">
+              <Textarea value={symbols} disabled={busy} onChange={(event) => { setSymbols(event.target.value); inputsChanged(); }} rows={3} placeholder="AAPL, MSFT, NVDA" /></Field>
 
-            <label className="field">Timeout (seconds)
-              <input type="number" min={1} max={300} value={timeout} disabled={busy} onChange={(event) => { setTimeoutValue(Number(event.target.value)); inputsChanged(); }} />
-            </label>
+            <Field label="Timeout (seconds)">
+              <Input type="number" min={1} max={300} value={timeout} disabled={busy} onChange={(event) => { setTimeoutValue(Number(event.target.value)); inputsChanged(); }} /></Field>
 
             <div className="form-actions">
-              <button className="button button--secondary" type="submit" disabled={busy || accountsLoading || Boolean(accountsError) || !accountUid}>Build plan</button>
-              <button
-                className="button button--primary"
+              <Button variant="secondary" type="submit" disabled={busy || accountsLoading || Boolean(accountsError) || !accountUid}>Build plan</Button>
+              <Button
+                variant="primary"
                 type="button"
                 disabled={busy || approvedRequestKey !== requestKey}
                 onClick={(event) => void submit(event as unknown as FormEvent, "execute")}
               >
                 Execute approved plan
-              </button>
+              </Button>
             </div>
             <p className="form-note">Execution becomes available only when the current inputs have a plan with no registration blockers.</p>
           </form>
         </ApplicationCard>
 
         {lastPlan ? (
-          <ApplicationCard header={<div className="card-title-row"><h2>Plan readiness</h2><StatusPill tone={lastPlan.can_register ? "success" : "warning"}>{lastPlan.can_register ? "Ready" : "Blocked"}</StatusPill></div>}>
+          <ApplicationCard header={<div className="card-title-row"><h2>Plan readiness</h2><Badge variant={lastPlan.can_register ? "success" : "warning"}>{lastPlan.can_register ? "Ready" : "Blocked"}</Badge></div>}>
             <SummaryList value={lastPlan.plan_summary} />
             <SymbolList label="Missing from Alpaca" values={lastPlan.missing_symbols_from_alpaca} />
             <SymbolList label="Will be registered" values={lastPlan.missing_symbols_to_register} />
@@ -533,6 +544,7 @@ function AssetsPage({ transport }: { transport: ApiTransport }) {
             onDismissError={() => setAction({ state: "idle" })}
           />
         ) : null}
+        </>}
         <AssetResourceList transport={transport} refreshKey={assetRefreshKey} />
       </ApplicationPageStack>
     </ApplicationPage>
@@ -541,20 +553,23 @@ function AssetsPage({ transport }: { transport: ApiTransport }) {
 
 export default function App() {
   const transportState = useAlpacaApiTransport();
-  // The Alpaca Agent and its Environment, from the API's configuration on page load; never the build.
-  const siteAgent = useSiteAgent(
-    transportState.transport,
-    transportState.platformRequests,
-    transportState.context ? transportState.context.userUid : undefined,
-  );
   const [route, setRoute] = useState<RouteId>(() => routeFromPath(window.location.pathname));
+  const [linked, setLinked] = useState<{
+    portfolio?: PortfolioConfiguration; account?: Account; signal?: SignalDefinition; barsUid?: string;
+  }>({});
+  const needsConfiguration = route === "bars" || (!LOCAL_AGENT_REQUESTED && Boolean(transportState.platformRequests));
   const [configuration, setConfiguration] = useState<ProjectConfigurationResponse | null>(null);
   const [configurationError, setConfigurationError] = useState<string | null>(null);
   const [configurationLoading, setConfigurationLoading] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const siteAgent = useSiteAgent(
+    configurationError ? null : configuration ?? undefined,
+    transportState.platformRequests,
+    transportState.context?.userUid,
+  );
 
   useEffect(() => {
-    const onPopState = () => setRoute(routeFromPath(window.location.pathname));
+    const onPopState = () => { setLinked({}); setRoute(routeFromPath(window.location.pathname)); };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
@@ -562,12 +577,13 @@ export default function App() {
   const navigate = useCallback((nextRoute: RouteId) => {
     const path = ROUTE_PATHS[nextRoute];
     if (window.location.pathname !== path) window.history.pushState({}, "", path);
+    setLinked({});
     setRoute(nextRoute);
   }, []);
 
   useEffect(() => {
     if (!transportState.transport) return;
-    if (route !== "assets" && route !== "bars") {
+    if (!needsConfiguration) {
       setConfigurationLoading(false);
       setConfigurationError(null);
       return;
@@ -576,7 +592,7 @@ export default function App() {
     setConfigurationLoading(true);
     setConfigurationError(null);
     loadProjectConfiguration(transportState.transport, controller.signal)
-      .then(setConfiguration)
+      .then(value => { if (!controller.signal.aborted) setConfiguration(value); })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setConfigurationError(formatError(error));
       })
@@ -584,7 +600,7 @@ export default function App() {
         if (!controller.signal.aborted) setConfigurationLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, route, transportState.transport]);
+  }, [reloadKey, needsConfiguration, transportState.transport]);
 
   const terminalTransportError = transportState.error && !transportState.transport;
 
@@ -623,7 +639,7 @@ export default function App() {
               message={transportMessage(transportState.status)}
             />
           </ApplicationPage>
-        ) : (route === "assets" || route === "bars") && !configurationError && (configurationLoading || !configuration) ? (
+        ) : route === "bars" && !configurationError && (configurationLoading || !configuration) ? (
           <ApplicationPage as="main" maxWidth="full">
             <ApplicationStatusScreen
               state="loading"
@@ -631,7 +647,7 @@ export default function App() {
               message={transportMessage(transportState.status)}
             />
           </ApplicationPage>
-        ) : (route === "assets" || route === "bars") && configurationError ? (
+        ) : route === "bars" && configurationError ? (
           <ApplicationPage as="main" maxWidth="full">
             <ApplicationStatusScreen
               state="error"
@@ -643,18 +659,26 @@ export default function App() {
         ) : route === "assets" ? (
           <AssetsPage transport={transportState.transport} />
         ) : route === "accounts" ? (
-          <AccountsPage transport={transportState.transport} />
+          <AccountsPage initialAccount={linked.account} transport={transportState.transport} />
         ) : route === "bars" && configuration ? (
           <BarsConfigurationsPage
             transport={transportState.transport}
             configuration={configuration}
+            initialUid={linked.barsUid}
           />
         ) : route === "signals" ? (
-          <SignalsPage transport={transportState.transport} />
+          <SignalsPage transport={transportState.transport} initialSignal={linked.signal}
+            onPortfolio={portfolio => { navigate("portfolios"); setLinked({ portfolio }); }} />
         ) : route === "rebalances" ? (
           <PortfoliosPage key="rebalances" transport={transportState.transport} section="rebalances" />
         ) : (
-          <PortfoliosPage key="portfolios" transport={transportState.transport} />
+          <PortfoliosPage key="portfolios" initialPortfolio={linked.portfolio} transport={transportState.transport}
+            links={{
+              account: account => { navigate("accounts"); setLinked({ account }); },
+              signal: signal => { navigate("signals"); setLinked({ signal }); },
+              bars: barsUid => { navigate("bars"); setLinked({ barsUid }); },
+            }}
+          />
         )}
       </div>
       <DockedAlpacaAgentRail />

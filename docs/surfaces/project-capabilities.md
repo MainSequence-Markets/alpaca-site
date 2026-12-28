@@ -18,24 +18,21 @@ The project can:
 
 ## What the site exposes
 
-The current site deliberately exposes five interactive workflows. Rebalance Configurations and
-Portfolios are grouped together under **Portfolios**:
+The site has six pages. The Portfolios group contains Signals, Rebalance Configurations and Portfolios.
 
 | Site page | Interactive behavior |
 | --- | --- |
 | Assets | Plan and execute exact-symbol asset registration |
-| Accounts | Create, inspect, update, rotate credentials for, and delete Alpaca registrations from their API keys |
-| Bars | Create, inspect, edit, and delete stored Alpaca bars configurations |
-| Rebalance Configurations | Create, inspect, edit, and delete reusable CalendarEventSignal policies on the NYSE regular session |
+| Accounts | Create, inspect, update, rotate credentials for, and delete Alpaca registrations from their API keys. Sync and inspect historical holdings |
+| Bars | Create, inspect, edit, and delete account feeds. Preview, run and inspect historical bars |
+| Signals | Review up to 100 weight observations, open linked portfolios, rename or delete signals |
+| Rebalance Configurations | Create, inspect, edit, and delete immediate and calendar-based policies on the NYSE regular session |
 | Portfolios | Inspect and run portfolios; their owner can also pause or resume the scheduled run of, and delete, them |
 
 Creating a portfolio from provided weights and giving it weights are application capabilities; the
 site never offers them.
 
-Holdings snapshots, market-data observations, and other repository capabilities are not implied to
-be site pages. They remain available through the repository surfaces that actually implement them,
-such as the CLI, reusable Python modules, scheduled jobs, or canonical API routes. A future site
-page must be built from its authoritative API contract before it appears in application navigation.
+Holdings history belongs to Accounts and market observations belong to Bars. Trading has no site action.
 
 ## Configuration used by the site
 

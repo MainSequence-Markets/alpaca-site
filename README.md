@@ -28,20 +28,22 @@ npm run dev:stack
 
 The VS Code launch **Alpaca: full local stack** and `.claude/launch.json` use the same supervisor.
 It starts the site (`http://127.0.0.1:5421`), API (`http://127.0.0.1:8321`), TAU Agent
-(`http://127.0.0.1:8787`) and laptop-wide local MetaTables API. An already-running local MetaTables
+(`http://127.0.0.1:8787`), Markets (`http://127.0.0.1:8322`) and laptop-wide local MetaTables API. An already-running local MetaTables
 service is reused, never replaced. MetaTables must report an initialized SQLite runtime; there is
 no hosted database fallback and no automatic initialization or migration. For first-time database
 setup, follow the backend's `metatables-local-development` skill and apply the ms-markets and
 connector migration providers explicitly in local mode.
 
 By default the backend is the sibling `alpacaconnectors-945bfddd-5f1f-4541-a87a-faea3af6271f`.
-Set `ALPACA_BACKEND_DIR` to use another prepared checkout. Vite uses Node 24 from the current
+Set `ALPACA_BACKEND_DIR` to use another prepared connector checkout. The sibling
+`ms-markets-backend` checkout needs its own synced `.venv`. Set `ALPACA_MARKETS_DIR` to override
+its path. The launch pins `MARKETS_API_URL` to loopback before the connector reads its schema. Vite uses Node 24 from the current
 executable, the bundled Codex runtime, or Homebrew; `ALPACA_NODE_EXECUTABLE` selects an explicit
 Node 24 executable. The VS Code configuration launches the supervisor and attaches to Node
 children; it does not set Python breakpoints.
 
-Run `npm run dev:stack:check` to recheck all four services without starting or changing them.
-Occupied site/API/Agent ports stop startup instead of replacing another process. Ctrl-C stops
+Run `npm run dev:stack:check` to recheck all five services without starting or changing them.
+Occupied site/API/Markets/Agent ports stop startup instead of replacing another process. Ctrl-C stops
 only services owned by this launch, preserving a pre-existing MetaTables service and its database.
 Local Agent state is kept in ignored `.local/agent-state/`.
 
@@ -50,10 +52,16 @@ Chat is explicitly local in this launch: `VITE_AGENT_MODE=local` selects the AI 
 requests to the local runtime. No deployed Agent, Environment UID or platform session is resolved
 for local chat. If the runtime is unavailable the rail reports that error; it never falls back.
 TAU uses the developer's existing provider login (default `openai-codex / gpt-5.6-luna`), so model
-inference still requires network access. Generic shell/platform tools remain disabled. **Alpaca
-application tools and MCP-published skills are not yet available in TAU local mode**; this SDK gap
-is tracked in [TAU issue #102](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/102). No custom
-adapter, skill copy or deployed-service workaround is installed.
+inference still requires network access. TAU loads the four business skills from the connector's
+`.tau/skills` and uses `TAU_LOCAL_MCP_APPLICATIONS` to reach only the local Alpaca MCP.
+Generic shell and platform tools stay disabled. Keep this stack on a private machine.
+TAU sends the developer's platform token to the API on port 8321.
+
+`npm run dev:stack:check` checks the Agent's application list, MCP tool and skill discovery and
+six read-only calls covering project state, assets, accounts, bars, rebalance rules and portfolios. `npm run test:local` opens all six pages and sends one prompt to the
+local Agent through the SDK rail. This consumes model usage and saves a local conversation turn.
+The local API can still call external providers or submit real platform Jobs. The automated live
+check never runs a Job, writes a portfolio, syncs a brokerage account or places an order.
 
 `npm run dev` remains the site-only launcher; it does not start the API, Agent or MetaTables.
 The browser calls the Vite dev server, whose proxy forwards `/v1/` and `/health` to the API in
@@ -75,6 +83,7 @@ configuration; production does not use `VITE_API_BASE_URL`.
 ```bash
 npm run check
 npm run test:launch
+npm run test:contract
 npm run build
 npm run test:e2e
 ```

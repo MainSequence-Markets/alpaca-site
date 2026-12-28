@@ -257,7 +257,7 @@ function retiredJobSettingsErrors(body) {
     : [];
 }
 
-// Calendar-event rebalance policies (connector ADR 0009); calendar_event_signal is the only strategy.
+// Strategies and defaults follow the connector rebalance schema.
 let portfolioRebalanceConfigurations = [
   {
     uid: "rebalance-nyse-close",
@@ -530,7 +530,7 @@ const PORTFOLIO_FIELD_CHECKS = {
 const REBALANCE_FIELD_CHECKS = {
   name: [isText, "String should have at least 1 character"],
   description: [(value) => value === null || typeof value === "string", "Input should be a valid string"],
-  strategy: [(value) => value === "calendar_event_signal", "Input should be 'calendar_event_signal'"],
+  strategy: [(value) => ["calendar_event_signal", "immediate_signal"].includes(value), "Unsupported strategy"],
   calendar_identifier: [isText, "String should have at least 1 character"],
   session_label: [isText, "String should have at least 1 character"],
   rebalance_event: [(value) => value === "market_open" || value === "market_close", "Input should be 'market_open' or 'market_close'"],
@@ -1276,14 +1276,14 @@ createServer(async (request, response) => {
     return sendJson(response, 201, created);
   }
   const accountHoldingsDiscoveryMatch = url.pathname.match(
-    /^\/v1\/accounts\/([^/]+)\/holdings\/latest\/discovery$/,
+    /^\/v1\/accounts\/([^/]+)\/holdings(?:\/latest)?\/discovery$/,
   );
   if (request.method === "GET" && accountHoldingsDiscoveryMatch) {
     return sendJson(response, 200, {
       contract: "command-center.resource_discovery@v1",
       resource: {
-        id: "alpaca-account-latest-holdings",
-        label: "Latest holdings",
+        id: url.pathname.includes("/latest/") ? "alpaca-account-latest-holdings" : "alpaca-account-holdings",
+        label: url.pathname.includes("/latest/") ? "Latest holdings" : "Holdings history",
         item_label: "holding",
         identity: { fields: ["time_index", "account_uid", "asset_identifier"] },
       },
@@ -1305,7 +1305,7 @@ createServer(async (request, response) => {
     });
   }
   const accountHoldingsMatch = url.pathname.match(
-    /^\/v1\/accounts\/([^/]+)\/holdings\/latest$/,
+    /^\/v1\/accounts\/([^/]+)\/holdings(?:\/latest)?$/,
   );
   if (request.method === "GET" && accountHoldingsMatch) {
     const accountUid = decodeURIComponent(accountHoldingsMatch[1]);
@@ -1695,7 +1695,15 @@ createServer(async (request, response) => {
       job_run_uid: `job-run-${uid}`,
       status: "PENDING",
       status_url: `/v1/operations/job-runs/job-run-${uid}`,
+      poll_after_ms: 250,
     });
+  }
+  if (request.method === "GET" && url.pathname.startsWith("/v1/operations/job-runs/job-run-")) {
+    const uid = url.pathname.split("/").pop();
+    const configuration_uid = uid.slice("job-run-".length);
+    const configuration = portfolioConfigurations.find(item => item.uid === configuration_uid);
+    if (configuration) configuration.latest_run_status = "SUCCEEDED";
+    return sendJson(response, 200, { uid, configuration_uid, status: "SUCCEEDED", error: null });
   }
   const portfolioRunsMatch = url.pathname.match(/^\/v1\/portfolio-configurations\/([^/]+)\/runs$/);
   if (request.method === "GET" && portfolioRunsMatch) return sendJson(response, 200, []);

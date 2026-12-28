@@ -4,6 +4,8 @@ Use Node 24, then run:
 
 ```bash
 npm run check
+npm run test:launch
+npm run test:contract
 npm run build
 npm run test:e2e
 ```
@@ -38,7 +40,7 @@ Rebalance and bars tests assert each create body exactly with `request.postDataJ
 portfolio tests assert that the page sends no create or edit request. The fixture mirrors the
 connector's portfolio update and rebalance request models (connector ADR 0009): it rejects unknown
 fields with 422, including the retired `portfolio_prices_frequency` and `forward_fill_to_now` and
-any strategy other than `calendar_event_signal`, applies the connector's defaults, and serves the
+any strategy outside `calendar_event_signal` and `immediate_signal`, applies the connector's defaults, and serves the
 API's discovery columns and filters. It mirrors the account-owned model of connector ADR 0028: two
 accounts, the second another owner's (`409 account_owned_by_another`); signal definitions; one
 bars configuration per portfolio; a portfolio not yet adopted, which runs as before, and the
@@ -64,3 +66,14 @@ and that with `agent_uid: null` the assistant is hidden and the pages keep worki
 
 The browser fixture uses a fake ResourceRelease UID and synthetic delegated and session tokens. It
 does not call Alpaca or Main Sequence.
+
+## Integration checks
+
+`npm run test:contract` loads the sibling backend's OpenAPI and resource discovery from
+its Python environment. It checks the routes, response fields, strategies and submission statuses
+used by the site without contacting the platform.
+
+Start `npm run dev:stack` and use `npm run dev:stack:check` to verify local SQLite, Markets,
+the API, TAU and Vite. Run `npm run test:local` to load all six pages in Chromium and send a
+read-only MCP asset query through the Agent rail. This uses the configured model provider
+and appends a local chat turn. The fixture suite exercises account writes and job submissions.

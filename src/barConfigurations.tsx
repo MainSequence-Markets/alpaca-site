@@ -1,3 +1,7 @@
+import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
+import { BarInspection, RegisteredAssetPicker } from "./barInspection";
+import { useJobRun } from "./jobRun";
+import type { BarResolution, JobRunAccepted } from "./api";
 import {
   ApplicationCard,
   ApplicationPage,
@@ -151,6 +155,7 @@ function buildBarConfigurationResource(
       offset: pageIndex * pageSize,
       search,
       enabled: filters?.enabled,
+      scheduled: filters?.scheduled,
       asset_source: filters?.asset_source,
       portfolio_owned: filters?.portfolio_owned,
       ordering: sort?.[0]
@@ -251,12 +256,14 @@ function BarConfigurationList({
   accounts,
   portfolios,
   onEdit,
+  onInspect,
   onDelete,
 }: {
   transport: ApiTransport;
   refreshKey: number;
   accounts: ReadonlyMap<string, Account>;
   portfolios: ReadonlyMap<string, PortfolioConfiguration>;
+  onInspect: (configuration: BarConfiguration) => void;
   onEdit: (configuration: BarConfiguration) => void;
   onDelete: (configuration: BarConfiguration) => void;
 }) {
@@ -293,13 +300,10 @@ function BarConfigurationList({
       refreshable
       refreshKey={refreshKey}
       rowActions={rowActions}
+      onRowActivate={onInspect}
       searchPlaceholder="Search bars configurations"
     />
   );
-}
-
-function normalizeUidList(value: string): string[] {
-  return Array.from(new Set(value.split(/[\s,]+/).map((uid) => uid.trim()).filter(Boolean)));
 }
 
 function profileParts(profile: string): [string, string, string] | null {
@@ -355,9 +359,11 @@ function profilePickerOption(profile: string): ResourcePickerOption {
 export function BarsConfigurationsPage({
   transport,
   configuration,
+  initialUid,
 }: {
   transport: ApiTransport;
   configuration: ProjectConfigurationResponse;
+  initialUid?: string;
 }) {
   const api = useMemo(() => createApiClient(transport), [transport]);
   const profiles = configuration.migrated_market_data_profiles;
@@ -372,7 +378,43 @@ export function BarsConfigurationsPage({
   const [scheduled, setScheduled] = useState(true);
   const [accountUid, setAccountUid] = useState("");
   const [assetSource, setAssetSource] = useState<BarFeedAssetSource>("account_holdings");
-  const [assetUids, setAssetUids] = useState("");
+  const [assetUids, setAssetUids] = useState<readonly string[]>([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [resolution, setResolution] = useState<BarResolution | null>(null);
+  const job = useJobRun(transport, () => setRefreshKey(value => value + 1));
+
+  async function inspect(item: Pick<BarConfiguration, "uid">, signal?: AbortSignal) {
+    setMutation({ state: "loading", label: "Resolving bars configuration" });
+    try {
+      const resolved = await api.post<BarResolution>(
+        `${API_ENDPOINTS.barConfigurations}/${encodeURIComponent(item.uid)}/actions/resolve`, {}, signal,
+      );
+      if (signal?.aborted) return;
+      setResolution(resolved);
+      setFormOpen(false);
+      setMutation({ state: "idle" });
+    } catch (reason) {
+      if (!signal?.aborted) setMutation({ state: "error", message: formatError(reason) });
+    }
+  }
+
+  useEffect(() => {
+    if (!initialUid) return;
+    const controller = new AbortController();
+    void inspect({ uid: initialUid }, controller.signal);
+    return () => controller.abort();
+  }, [api, initialUid]);
+
+  async function update(item: BarConfiguration) {
+    setMutation({ state: "loading", label: "Submitting bars update" });
+    try {
+      const accepted = await api.post<JobRunAccepted>(
+        `${API_ENDPOINTS.barConfigurations}/${encodeURIComponent(item.uid)}/actions/update`, {},
+      );
+      job.track(item.name, accepted);
+      setMutation({ state: "idle" });
+    } catch (reason) { setMutation({ state: "error", message: formatError(reason) }); }
+  }
   const [profile, setProfile] = useState(profiles[0] ?? "");
   const [mutation, setMutation] = useState<MutationState>({ state: "idle" });
   const [deleteTarget, setDeleteTarget] = useState<BarConfiguration | null>(null);
@@ -404,7 +446,7 @@ export function BarsConfigurationsPage({
   const busy = mutation.state === "loading";
   const sourceIsValid = fixedSource
     || assetSource === "account_holdings"
-    || (assetSource === "assets" && normalizeUidList(assetUids).length > 0);
+    || (assetSource === "assets" && assetUids.length > 0);
   const canSubmit = !busy
     && (editingPortfolioOwned || !accountLookup.loading)
     && Boolean(name.trim())
@@ -420,19 +462,21 @@ export function BarsConfigurationsPage({
     setScheduled(true);
     setAccountUid(accounts[0]?.uid ?? "");
     setAssetSource("account_holdings");
-    setAssetUids("");
+    setAssetUids([]);
+    setFormOpen(false);
     setProfile(profiles[0] ?? "");
   }
 
   function beginEdit(configurationToEdit: BarConfiguration) {
     setEditing(configurationToEdit);
+    setFormOpen(true);
     setName(configurationToEdit.name);
     setDescription(configurationToEdit.description ?? "");
     setEnabled(configurationToEdit.enabled);
     setScheduled(configurationToEdit.scheduled);
     setAccountUid(configurationToEdit.account_uid ?? "");
     setAssetSource(configurationToEdit.asset_source === "assets" ? "assets" : "account_holdings");
-    setAssetUids(configurationToEdit.asset_uids.join("\n"));
+    setAssetUids(configurationToEdit.asset_uids);
     setProfile(`${configurationToEdit.frequency_id}/${configurationToEdit.feed}/${configurationToEdit.adjustment}`);
     setMutation({ state: "idle" });
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -468,7 +512,7 @@ export function BarsConfigurationsPage({
             ...common,
             account_uid: accountUid,
             asset_source: assetSource,
-            asset_uids: assetSource === "assets" ? normalizeUidList(assetUids) : [],
+            asset_uids: assetSource === "assets" ? [...assetUids] : [],
           };
     const actionLabel = editing ? "Updating bars configuration" : "Creating bars feed";
     setMutation({ state: "loading", label: actionLabel });
@@ -529,27 +573,27 @@ export function BarsConfigurationsPage({
         <ApplicationPageHeader
           eyebrow="Market Data"
           title="Bars configurations"
-          description="Create and maintain the bars feeds of your accounts, and adjust the bars configuration each portfolio owns. Every migrated bars profile writes one shared price table; a configuration only chooses which assets it prices, with its account's keys."
+          description="Select a configuration to preview its assets, inspect prices or update bars. Each bars profile writes to one shared price table."
         />
 
-        <ApplicationCard header={<h2>{formTitle}</h2>}>
+        {!formOpen && !resolution && <div className="form-actions"><Button variant="primary" onClick={() => {
+          resetForm(); setMutation({ state: "idle" }); setFormOpen(true);
+        }}>Create bars feed</Button></div>}
+        {formOpen && <ApplicationCard header={<h2>{formTitle}</h2>}>
           <form className="workflow-form" onSubmit={submit}>
             <div className="form-grid">
-              <label className="field">Name
-                <input
+              <Field label="Name">
+                <Input
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   placeholder="Daily account holdings"
                   disabled={busy}
-                />
-              </label>
+                /></Field>
               {editingPortfolioOwned ? (
-                <label className="field">Belongs to
-                  <input readOnly value={`Portfolio · ${editingPortfolioName ?? ""}`} />
-                  <span>Its runs use the portfolio&apos;s account&apos;s keys.</span>
-                </label>
+                <Field label="Belongs to" description="Its runs use the portfolio&apos;s account&apos;s keys.">
+                  <Input readOnly value={`Portfolio · ${editingPortfolioName ?? ""}`} /></Field>
               ) : (
-                <label className="field">Registered Alpaca account
+                <Label className="field">Registered Alpaca account
                   <select
                     value={accountUid}
                     onChange={(event) => setAccountUid(event.target.value)}
@@ -563,29 +607,27 @@ export function BarsConfigurationsPage({
                     ))}
                   </select>
                   <span>The feed belongs to this account and is deleted with it.</span>
-                </label>
+                </Label>
               )}
-              <label className="field field--wide">Description <span>Optional</span>
-                <textarea
+              <Field className="field--wide" label="Description" description="Optional">
+                <Textarea
                   rows={2}
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}
                   placeholder="What this bars configuration updates"
                   disabled={busy}
-                />
-              </label>
+                /></Field>
               {fixedSource ? (
-                <label className="field">Asset source
-                  <input
+                <Field label="Asset source">
+                  <Input
                     readOnly
                     value={editingPortfolioOwned
                       ? "Every asset its portfolio's signal has published"
                       : "Every asset of the portfolios not yet adopted that name it"}
-                  />
-                </label>
+                  /></Field>
               ) : (
                 <div className="field resource-picker-field">
-                  <label id="bars-asset-source-label">Asset source</label>
+                  <Label id="bars-asset-source-label">Asset source</Label>
                   <ResourcePicker
                     ariaLabelledBy="bars-asset-source-label"
                     disabled={busy}
@@ -600,7 +642,7 @@ export function BarsConfigurationsPage({
                 </div>
               )}
               <div className="field resource-picker-field">
-                <label id="bars-profile-label">Migrated Bars profile</label>
+                <Label id="bars-profile-label">Migrated Bars profile</Label>
                 <ResourcePicker
                   ariaLabelledBy="bars-profile-label"
                   disabled={busy}
@@ -614,18 +656,10 @@ export function BarsConfigurationsPage({
                 />
               </div>
               {!fixedSource && assetSource === "assets" ? (
-                <label className="field field--wide">Registered Asset UIDs <span>Comma, space, or line separated</span>
-                  <textarea
-                    rows={4}
-                    value={assetUids}
-                    onChange={(event) => setAssetUids(event.target.value)}
-                    placeholder="One or more Main Sequence Asset UIDs"
-                    disabled={busy}
-                  />
-                </label>
+                <RegisteredAssetPicker key={editing?.uid ?? "new"} transport={transport} disabled={busy} value={assetUids} onChange={setAssetUids} />
               ) : null}
             </div>
-            <label className="checkbox-field">
+            <Label className="checkbox-field">
               <input
                 type="checkbox"
                 checked={enabled}
@@ -633,8 +667,8 @@ export function BarsConfigurationsPage({
                 disabled={busy}
               />
               Enabled
-            </label>
-            <label className="checkbox-field">
+            </Label>
+            <Label className="checkbox-field">
               <input
                 type="checkbox"
                 checked={scheduled}
@@ -642,7 +676,7 @@ export function BarsConfigurationsPage({
                 disabled={busy}
               />
               Include in the daily bars update
-            </label>
+            </Label>
             {accountLookup.error && !editingPortfolioOwned ? (
               <p className="form-error" role="alert">{accountLookup.error}</p>
             ) : null}
@@ -650,14 +684,10 @@ export function BarsConfigurationsPage({
               <p className="form-error" role="alert">Register an Alpaca account before creating a bars feed.</p>
             ) : null}
             <div className="form-actions">
-              <button className="button button--primary" type="submit" disabled={!canSubmit}>
+              <Button variant="primary" type="submit" disabled={!canSubmit}>
                 {editing ? "Save changes" : "Create feed"}
-              </button>
-              {editing ? (
-                <button className="button button--secondary" type="button" onClick={resetForm} disabled={busy}>
-                  Cancel edit
-                </button>
-              ) : null}
+              </Button>
+              <Button variant="secondary" type="button" onClick={resetForm} disabled={busy}>{editing ? "Cancel edit" : "Cancel"}</Button>
             </div>
             <div className="workflow-guidance">
               <Info aria-hidden="true" size={18} />
@@ -671,7 +701,7 @@ export function BarsConfigurationsPage({
                 </p>
               ) : assetSource === "assets" ? (
                 <p>
-                  This stores configuration only. <strong>Explicit assets</strong> uses exactly the registered Main Sequence Asset UIDs entered above. A feed can&apos;t run with another owner&apos;s account. The selected profile must already be migrated.
+                  This stores configuration only. <strong>Explicit assets</strong> uses exactly the registered assets selected above. A feed can&apos;t run with another owner&apos;s account. The selected profile must already be migrated.
                 </p>
               ) : (
                 <p>
@@ -680,7 +710,7 @@ export function BarsConfigurationsPage({
               )}
             </div>
           </form>
-        </ApplicationCard>
+        </ApplicationCard>}
 
         {mutation.state === "loading" ? (
           <RequestProgressDialog
@@ -699,19 +729,23 @@ export function BarsConfigurationsPage({
           <section className="action-result" aria-live="polite">
             <div className="section-heading">
               <h3>{mutation.message}</h3>
-              <span className="status-pill status-pill--success">Complete</span>
+              <Badge variant="success">Complete</Badge>
             </div>
           </section>
         ) : null}
 
-        <BarConfigurationList
+        {job.panel}
+        {resolution ? <BarInspection transport={transport} resolution={resolution} revision={refreshKey}
+          onBack={() => setResolution(null)} onUpdate={() => void update(resolution.configuration)}
+          busy={busy || job.pending} /> : <BarConfigurationList
           transport={transport}
           refreshKey={refreshKey}
           accounts={accountLookup.byUid}
           portfolios={portfolioLookup.byUid}
+          onInspect={item => void inspect(item)}
           onEdit={beginEdit}
           onDelete={requestDelete}
-        />
+        /> }
       </ApplicationPageStack>
 
       <ResourceActionConfirmationDialog

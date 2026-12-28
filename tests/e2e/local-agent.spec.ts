@@ -14,7 +14,7 @@ test("local chat uses SDK proxy without a platform Agent UID, session or fallbac
   await page.getByRole("button", { name: "Ask Alpaca Agent" }).click();
   const rail = page.getByRole("region", { name: "Alpaca Agent" });
   await expect(rail).toBeVisible();
-  await expect(rail).toContainText("Alpaca tools pending TAU #102");
+  await expect(rail).toContainText("Local Alpaca tools");
   await expect.poll(() => urls.filter((url) => url.endsWith("/__agent__/ready")).length).toBeGreaterThan(0);
   await expect.poll(() => urls.filter((url) => url.includes("/__agent__/api/local/v1/chat-sessions")).length).toBeGreaterThan(0);
   expect(urls.filter((url) => /__mainsequence__|get-or-create-session|resolve-runtime-access|users\/me/.test(url))).toEqual([]);

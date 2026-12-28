@@ -6,6 +6,8 @@ import { backendRoot, launchEnvironment, PORTS, SITE_ROOT } from "../scripts/dev
 
 test("local launch forces local targets and restricted tools despite inherited settings", () => {
   const env = launchEnvironment({
+    MARKETS_API_URL: "https://deployed.invalid", MARKETS_API_TOKEN: "hosted",
+    MARKETS_API_RELEASE_UID: "remote", TAU_LOCAL_MCP_APPLICATIONS: '{"other":"https://deployed.invalid"}',
     VITE_API_BASE_URL: "https://deployed.invalid",
     MAINSEQUENCE_TAU_LOCAL_ORIGIN: "https://deployed.invalid",
     TAU_LOCAL_MODE: "false", TAU_EXCLUDE_BASE_TOOLS: "false",
@@ -13,6 +15,10 @@ test("local launch forces local targets and restricted tools despite inherited s
   }, "/prepared/backend");
   assert.equal(env.VITE_API_BASE_URL, `http://127.0.0.1:${PORTS.api}`);
   assert.equal(env.MAINSEQUENCE_TAU_LOCAL_ORIGIN, `http://127.0.0.1:${PORTS.agent}`);
+  assert.deepEqual(JSON.parse(env.TAU_LOCAL_MCP_APPLICATIONS), { alpaca: env.VITE_API_BASE_URL });
+  assert.equal(env.MARKETS_API_URL, "http://127.0.0.1:8322");
+  assert.equal(env.MARKETS_API_TOKEN, undefined);
+  assert.equal(env.MARKETS_API_RELEASE_UID, undefined);
   assert.equal(env.VITE_AGENT_MODE, "local");
   for (const key of ["TAU_LOCAL_MODE", "TAU_EXCLUDE_BASE_TOOLS", "TAU_EXCLUDE_MAINSEQUENCE_MCP"])
     assert.equal(env[key], "true");

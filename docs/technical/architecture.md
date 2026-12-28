@@ -80,9 +80,9 @@ cannot accidentally route to the Main Sequence Django development backend on por
 
 Endpoint constants and response types live in `src/api.ts`. Transport selection and iframe
 lifecycle live in `src/transport.ts`. The page code orchestrates these contracts but does not
-duplicate registration, portfolio construction, or platform logic. The site reads only the project
-configuration field it uses, `migrated_market_data_profiles`, so fields the connector adds or drops
-do not break it.
+duplicate registration, portfolio construction, or platform logic. Bars and hosted Agent discovery share a project configuration request. The asset list
+can load independently. Direct reads retry a retryable `503 dependency_starting` with bounded
+delays. The browser never automatically resubmits a write.
 Account registration and credential rotation send the Alpaca API key and secret key once, as
 write-only request fields (`credentials.source = "managed"`). The API validates them with Alpaca and
 stores them encrypted on the account row (connector ADR 0017); account responses carry only the
@@ -142,8 +142,13 @@ everything it owns with the exact confirmation `confirm=DELETE <account uid>`. T
 reads signal definitions and their latest weights; renaming and deleting are the account owner's,
 and creating a signal or publishing weights is the application's.
 
-Rebalance Configurations own execution timing (connector ADR 0009): the `calendar_event_signal`
-strategy, calendar, session, market event, signed offset, cadence, and weekly weekday. New
-policies use `US_EQUITY_REBALANCE_CALENDAR` from `src/api.ts`, the NYSE `regular` session. The
-rebalance form builds its body from the request type in `src/api.ts`, which mirrors the
-connector's request model field for field; an edit sends the same whole body as `PATCH`.
+Rebalance Configurations own decision timing. Both strategies retain the selected calendar
+and session. Only `calendar_event_signal` sends event, signed offset, cadence and weekday.
+`immediate_signal` uses each new weight observation. Portfolio detail uses the API's recorded
+flags and dates for the first rebalance and the latest weights.
+
+Bars preview resolves the dataset and asset identifiers on demand. Its scoped history uses
+paginated observations. Explicit asset selection uses server search and batched UID lookup.
+The shared JobRun monitor checks the submitted run's relative status path, waits for the
+server's polling interval and stops on a terminal result, navigation, or a ten-minute limit.
+A manual status retry never repeats the submission.

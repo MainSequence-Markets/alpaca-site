@@ -1,3 +1,5 @@
+import { Badge, Button, Field, Input, Label } from "@dev-mainsequence/command-center-sdk/controls";
+import type { AccountSync } from "./api";
 import {
   ApplicationCard,
   ApplicationPage,
@@ -289,21 +291,22 @@ function buildAccountResource(transport: ApiTransport) {
   });
 }
 
-function buildAccountHoldingsResource(transport: ApiTransport, accountUid: string) {
+function buildAccountHoldingsResource(transport: ApiTransport, accountUid: string, history: boolean) {
   const holdingsPath = `${API_ENDPOINTS.accounts}/${encodeURIComponent(accountUid)}/holdings`;
-  const latestHoldingsPath = `${holdingsPath}/latest`;
+  const listPath = history ? holdingsPath : `${holdingsPath}/latest`;
   const adapter = createHttpResourceAdapter<AccountHolding, string, ResourceCollection<AccountHolding>>({
     client: createResourceHttpClient(transport),
     endpoints: {
-      list: latestHoldingsPath,
-      discovery: `${latestHoldingsPath}/discovery`,
+      list: listPath,
+      discovery: `${listPath}/discovery`,
     },
-    serializeListQuery: ({ pageIndex, pageSize, sort }) => ({
+    serializeListQuery: ({ pageIndex, pageSize, sort, filters }) => ({
+      asset_identifier: filters?.asset_identifier,
       limit: pageSize,
       offset: pageIndex * pageSize,
       ordering: sort?.[0]
         ? `${sort[0].direction === "descending" ? "-" : ""}${sort[0].key}`
-        : "asset_identifier",
+        : history ? "-time_index" : "asset_identifier",
     }),
     normalizeList: (response) => ({
       items: response.items,
@@ -312,10 +315,10 @@ function buildAccountHoldingsResource(transport: ApiTransport, accountUid: strin
   });
 
   return defineResourceApplication({
-    id: "alpaca-account-latest-holdings",
-    label: "Latest holdings",
+    id: history ? "alpaca-account-holdings" : "alpaca-account-latest-holdings",
+    label: history ? "Holdings history" : "Latest holdings",
     itemLabel: "holding",
-    description: "Positions from this account's newest immutable holdings snapshot.",
+    description: history ? "Positions across all stored snapshots, newest first." : "Positions from this account's newest immutable holdings snapshot.",
     getId: (holding: AccountHolding) => JSON.stringify([
       holding.time_index,
       holding.account_uid,
@@ -435,9 +438,35 @@ function AccountHoldingsDetail({
   transport: ApiTransport;
   onBack: () => void;
 }) {
+  const [history, setHistory] = useState(false);
+  const [sync, setSync] = useState<AccountSync>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const allocation = sync?.result;
+  const deferred = allocation?.allocation_deferred;
+  async function synchronize() {
+    setPending(true);
+    setError("");
+    setSync(undefined);
+    try {
+      const result = await createApiClient(transport).post<AccountSync>(
+        `${API_ENDPOINTS.accounts}/${encodeURIComponent(account.uid)}/actions/sync`, undefined,
+      );
+      setSync(result);
+      // A failure in sizing or allocation leaves the captured snapshot intact.
+      if (result.result?.holdings_set_uid || result.steps.some(step => step.key === "capture_holdings" && step.status === "succeeded")) {
+        setRevision(previous => previous + 1);
+      }
+      if (result.status !== "succeeded" || !result.result) {
+        setError(result.error?.message ?? "The account did not finish syncing. Review the steps before retrying.");
+      }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Account sync failed."); }
+    finally { setPending(false); }
+  }
   const holdingsDefinition = useMemo(
-    () => buildAccountHoldingsResource(transport, account.uid),
-    [account.uid, transport],
+    () => buildAccountHoldingsResource(transport, account.uid, history),
+    [account.uid, transport, history],
   );
 
   return (
@@ -448,9 +477,9 @@ function AccountHoldingsDetail({
         { id: account.uid, label: account.account_name },
       ]}
       headerActions={(
-        <button className="button button--secondary" type="button" onClick={onBack}>
+        <Button variant="secondary" type="button" onClick={onBack}>
           Back to accounts
-        </button>
+        </Button>
       )}
       summary={(
         <EntitySummary
@@ -520,7 +549,35 @@ function AccountHoldingsDetail({
           their runs fail until the owner enters keys again with Edit.
         </p>
       ) : null}
+      <div className="form-actions">
+        <Button variant="primary" disabled={pending || !account.credentials_stored} onClick={() => void synchronize()}>Sync holdings</Button>
+        <Button variant="secondary" disabled={pending} onClick={() => setHistory(previous => !previous)}>
+          {history ? "Show latest holdings" : "View holdings history"}
+        </Button>
+      </div>
+      <p className="form-note">Sync saves a new Alpaca snapshot and allocates it to the account target when possible. It places no orders.</p>
+      {pending && <RequestProgressDialog open title="Syncing holdings" message="Capturing positions and checking allocation." />}
+      {error && <RequestErrorDialog open title="Account sync failed" message={error} onClose={() => setError("")} />}
+      {sync && <section className="action-result" aria-live="polite">
+        {allocation && sync.status === "succeeded" && <>
+          <h3>{allocation.holdings_set_uid ? "Snapshot saved" : "No new snapshot"} · {allocation.holdings_rows} rows · {formatSnapshotTime(allocation.time_index)}</h3>
+          {deferred ? <>
+            <p>Allocation deferred · {deferred.message}</p>
+            <ul>{deferred.portfolios.map(item => <li key={item.portfolio_uid}>
+              {item.portfolio_uid} · {item.first_rebalance_at ? formatSnapshotTime(item.first_rebalance_at) : "No date available"} · {item.recorded ? "Recorded" : "Pending first rebalance"}
+            </li>)}</ul>
+          </> : <p>{allocation.allocation_applied ? "Allocation applied" :
+              allocation.position_set_uid ? "Allocation already applied or skipped" : "No account target"} · {allocation.lines.length} allocation lines</p>}
+        </>}
+        {sync.status === "failed" && sync.steps.some(step => step.key === "capture_holdings" && step.status === "succeeded") &&
+          <p>Capture succeeded before a later step failed. Check the latest holdings before syncing again.</p>}
+        <details><summary>Sync steps · {sync.status}</summary>
+          <ol>{sync.steps.map((step, index) => <li key={index}>{step.label} · {step.status} {step.message}</li>)}</ol>
+        </details>
+      </section>}
       <ResourceListPage
+        key={history ? "history" : "latest"}
+        refreshKey={revision}
         definition={holdingsDefinition}
         embedded
         emptyContent="This account has no stored holdings snapshot."
@@ -591,8 +648,8 @@ function AlpacaCredentialFields({
 }) {
   return (
     <>
-      <label className="field">{apiKeyLabel}
-        <input
+      <Field label={apiKeyLabel}>
+        <Input
           type="password"
           autoComplete="off"
           autoCapitalize="none"
@@ -600,10 +657,9 @@ function AlpacaCredentialFields({
           value={apiKey}
           onChange={(event) => onApiKeyChange(event.target.value)}
           disabled={disabled}
-        />
-      </label>
-      <label className="field">{secretKeyLabel}
-        <input
+        /></Field>
+      <Field label={secretKeyLabel}>
+        <Input
           type="password"
           autoComplete="off"
           autoCapitalize="none"
@@ -611,8 +667,7 @@ function AlpacaCredentialFields({
           value={secretKey}
           onChange={(event) => onSecretKeyChange(event.target.value)}
           disabled={disabled}
-        />
-      </label>
+        /></Field>
     </>
   );
 }
@@ -641,9 +696,7 @@ function AccountRegistrationReview({ plan }: { plan: AccountRegistrationPrefligh
       header={(
         <div className="card-title-row">
           <h3>Registration review</h3>
-          <span className={`status-pill status-pill--${blocked ? "warning" : "success"}`}>
-            {blocked ? "Blocked" : "Ready"}
-          </span>
+          <Badge variant={blocked ? "warning" : "success"}>{blocked ? "Blocked" : "Ready"}</Badge>
         </div>
       )}
     >
@@ -727,7 +780,7 @@ function PendingKeyRequests({
       header={(
         <div className="card-title-row">
           <h2>Requested by your Alpaca Agent</h2>
-          <span className="status-pill status-pill--warning">{requests.length} pending</span>
+          <Badge variant="warning">{requests.length} pending</Badge>
         </div>
       )}
     >
@@ -744,22 +797,22 @@ function PendingKeyRequests({
               <span className="form-note">Expires {formatSnapshotTime(request.expires_at)}</span>
             </div>
             <div className="form-actions">
-              <button
-                className="button button--primary"
+              <Button
+                variant="primary"
                 type="button"
                 disabled={disabled}
                 onClick={() => onEnterKeys(request)}
               >
                 Enter keys
-              </button>
-              <button
-                className="button button--secondary"
+              </Button>
+              <Button
+                variant="secondary"
                 type="button"
                 disabled={disabled}
                 onClick={() => onDismiss(request)}
               >
                 Dismiss
-              </button>
+              </Button>
             </div>
           </li>
         ))}
@@ -768,7 +821,7 @@ function PendingKeyRequests({
   );
 }
 
-export function AccountsPage({ transport }: { transport: ApiTransport }) {
+export function AccountsPage({ transport, initialAccount }: { transport: ApiTransport; initialAccount?: Account }) {
   const api = useMemo(() => createApiClient(transport), [transport]);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Account | null>(null);
@@ -789,7 +842,7 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
   } | null>(null);
   const [mutation, setMutation] = useState<MutationState>({ state: "idle" });
   const [refreshKey, setRefreshKey] = useState(0);
-  const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
+  const [selectedAccount, setSelectedAccount] = useState<Account | null>(initialAccount ?? null);
   const [removeKeysTarget, setRemoveKeysTarget] = useState<Account | null>(null);
   const [removeKeysConfirmation, setRemoveKeysConfirmation] = useState("");
   const [removeKeysPending, setRemoveKeysPending] = useState(false);
@@ -802,6 +855,7 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
   const [deletePreflightRevision, setDeletePreflightRevision] = useState(0);
   const [deletePending, setDeletePending] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [keyRequestError, setKeyRequestError] = useState(false);
   const [keyRequests, setKeyRequests] = useState<AccountKeyRequest[]>([]);
   // The Alpaca Agent request the open form completes; its environment and account are fixed.
   const [activeKeyRequest, setActiveKeyRequest] = useState<AccountKeyRequest | null>(null);
@@ -836,11 +890,11 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
 
   useEffect(() => {
     const controller = new AbortController();
+    setKeyRequestError(false);
     api.get<AccountKeyRequestCollection>(API_ENDPOINTS.accountKeyRequests, controller.signal)
       .then((result) => setKeyRequests(result.items))
-      // An API release without key requests, or a failed read, shows no pending requests.
       .catch(() => {
-        if (!controller.signal.aborted) setKeyRequests([]);
+        if (!controller.signal.aborted) { setKeyRequests([]); setKeyRequestError(true); }
       });
     return () => controller.abort();
   }, [api, refreshKey]);
@@ -1041,7 +1095,7 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
     setRemoveKeysPending(true);
     setRemoveKeysError(null);
     try {
-      const result = await api.post<AccountKeysRemovedResponse>(
+      await api.post<AccountKeysRemovedResponse>(
         accountRemoveKeysPath(removeKeysTarget.uid),
         {},
       );
@@ -1132,6 +1186,9 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
           description="Register and maintain brokerage accounts with their Alpaca API keys. The API checks the keys with Alpaca and stores them encrypted on the account."
         />
 
+        {keyRequestError && !formOpen && <p role="alert">Pending key requests could not be loaded.
+          <Button variant="secondary" onClick={() => setRefreshKey(value => value + 1)}>Retry</Button>
+        </p>}
         {formOpen ? null : (
           <PendingKeyRequests
             requests={keyRequests}
@@ -1151,15 +1208,14 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
               </p>
             ) : null}
             <div className="form-grid">
-              <label className="field">Account name
-                <input
+              <Field label="Account name">
+                <Input
                   value={accountName}
                   onChange={(event) => changeInput(() => setAccountName(event.target.value))}
                   placeholder="US equities paper account"
                   disabled={busy}
-                />
-              </label>
-              <label className="field">Environment
+                /></Field>
+              <Label className="field">Environment
                 <select
                   value={environment}
                   onChange={(event) => changeInput(
@@ -1173,7 +1229,7 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
                 </select>
                 {editing ? <span>The environment is fixed after registration.</span> : null}
                 {!editing && activeKeyRequest ? <span>Set by your Alpaca Agent&apos;s request.</span> : null}
-              </label>
+              </Label>
               {editing ? null : (
                 <AlpacaCredentialFields
                   apiKey={apiKey}
@@ -1189,7 +1245,7 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
 
             {editing ? (
               <>
-                <label className="checkbox-field">
+                <Label className="checkbox-field">
                   <input
                     type="checkbox"
                     checked={accountIsActive}
@@ -1197,7 +1253,7 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
                     disabled={busy}
                   />
                   Active
-                </label>
+                </Label>
                 <section className="workflow-form-section" aria-labelledby="rotate-credentials-heading">
                   <div className="workflow-form-section__header">
                     <h3 id="rotate-credentials-heading">Rotate credentials</h3>
@@ -1250,27 +1306,27 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
 
               <div className="form-actions">
                 {editing ? (
-                  <button className="button button--primary" type="submit" disabled={!canSubmit}>
+                  <Button variant="primary" type="submit" disabled={!canSubmit}>
                     Save changes
-                  </button>
+                  </Button>
                 ) : (
                   <>
-                    <button className="button button--secondary" type="submit" disabled={!canSubmit}>
+                    <Button variant="secondary" type="submit" disabled={!canSubmit}>
                       Review registration
-                    </button>
-                    <button
-                      className="button button--primary"
+                    </Button>
+                    <Button
+                      variant="primary"
                       type="button"
                       disabled={!canRegister}
                       onClick={() => void register()}
                     >
                       Register account
-                    </button>
+                    </Button>
                   </>
                 )}
-                <button className="button button--secondary" type="button" onClick={closeForm} disabled={busy}>
+                <Button variant="secondary" type="button" onClick={closeForm} disabled={busy}>
                   {editing ? "Cancel edit" : "Cancel"}
-                </button>
+                </Button>
               </div>
 
             <div className="workflow-guidance">
@@ -1301,9 +1357,9 @@ export function AccountsPage({ transport }: { transport: ApiTransport }) {
             <div className="section-heading">
               <h3>{mutation.message}</h3>
               {mutation.warnings?.length ? (
-                <span className="status-pill status-pill--warning">Completed with warnings</span>
+                <Badge variant="warning">Completed with warnings</Badge>
               ) : (
-                <span className="status-pill status-pill--success">Complete</span>
+                <Badge variant="success">Complete</Badge>
               )}
             </div>
             {mutation.details?.map((detail) => <p key={detail}>{detail}</p>)}

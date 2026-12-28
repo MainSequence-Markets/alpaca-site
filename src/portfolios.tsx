@@ -1,7 +1,9 @@
+import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
+import { useJobRun } from "./jobRun";
+import type { PortfolioRun } from "./api";
 import { ApplicationStatusScreen } from "@dev-mainsequence/command-center-sdk/feedback";
 import {
   ApplicationCard,
-  ApplicationCardGrid,
   ApplicationPage,
   ApplicationPageHeader,
   ApplicationPageStack,
@@ -45,7 +47,7 @@ import {
   type PortfolioConfiguration,
   type PortfolioConfigurationDetail,
   type PortfolioDeleteResponse,
-  type PortfolioJobRunAccepted,
+  type JobRunAccepted,
   type PortfolioValueObservation,
   type PortfolioRebalanceCadence,
   type PortfolioRebalanceCalendarEvent,
@@ -77,7 +79,9 @@ type PortfolioSection = "portfolios" | "rebalances";
 const PORTFOLIO_OBSERVATION_LIMIT = 2_500;
 /** The API's words for a portfolio created before accounts owned portfolios (connector ADR 0028). */
 const NOT_ADOPTED_EXPLANATION = "This portfolio was created before accounts owned portfolios, and its owner does not own the account its bars run on, so it has no account of its own. It works as before: it takes weights on its own signal and runs on the bars feed it names.";
-const REBALANCE_STRATEGY_LABEL = "CalendarEventSignal";
+function strategyLabel(strategy: PortfolioRebalanceStrategy) {
+  return strategy === "immediate_signal" ? "Immediate Signal" : "Calendar Event Signal";
+}
 const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 /** NYSE regular sessions fall on Monday through Friday only. */
 const US_EQUITY_SESSION_WEEKDAYS = [0, 1, 2, 3, 4] as const;
@@ -211,6 +215,10 @@ function rebalanceScheduleFromDraft(draft: RebalanceDraft): PortfolioRebalanceCa
 /** The exact create (and edit PATCH) body; null while the draft is incomplete or invalid. */
 function rebalanceWriteRequest(draft: RebalanceDraft): PortfolioRebalanceConfigurationWriteRequest | null {
   const name = draft.name.trim();
+  if (draft.strategy === "immediate_signal") {
+    return name ? { name, description: draft.description.trim() || null, strategy: draft.strategy,
+      calendar_identifier: draft.calendarIdentifier, session_label: draft.sessionLabel } : null;
+  }
   const schedule = rebalanceScheduleFromDraft(draft);
   if (!name || !schedule) return null;
   return {
@@ -298,8 +306,9 @@ const REBALANCE_STRATEGY_OPTIONS: ResourcePickerOption[] = [
   {
     value: "calendar_event_signal",
     label: "Calendar Event Signal",
-    subtitle: "Execute the latest observed weights at each selected session event",
+    subtitle: "Decide at a selected session event",
   },
+  { value: "immediate_signal", label: "Immediate Signal", subtitle: "Decide on each observation during trading hours or at the next open" },
 ];
 
 function formatError(error: unknown): string {
@@ -371,7 +380,7 @@ function buildPortfolioResource(
     id: "alpaca-portfolio-configurations",
     label: "Portfolios",
     itemLabel: "portfolio",
-    description: "Durable analytical portfolios: each belongs to one account and follows one of its signals, is valued with its own Alpaca bars configuration, and is rebalanced by a CalendarEventSignal rebalance configuration.",
+    description: "Durable analytical portfolios: each belongs to one account and follows one of its signals, is valued with its own Alpaca bars configuration, and is rebalanced by its selected rebalance policy.",
     getId: (configuration: PortfolioConfiguration) => configuration.uid,
     adapter,
     columns: [
@@ -407,7 +416,7 @@ function buildPortfolioResource(
         id: "rebalance-strategy",
         header: "Rebalance",
         getValue: (configuration) => configuration.rebalance_strategy,
-        renderCell: () => <ResourceStatusCell label={REBALANCE_STRATEGY_LABEL} tone="neutral" />,
+        renderCell: (configuration) => <ResourceStatusCell label={strategyLabel(configuration.rebalance_strategy)} tone="neutral" />,
       },
       {
         id: "job-image-status",
@@ -477,7 +486,7 @@ function buildRebalanceResource(transport: ApiTransport) {
     id: "portfolio-rebalance-configurations",
     label: "Rebalance Configurations",
     itemLabel: "rebalance configuration",
-    description: "Reusable calendar-event rebalance policies: a portfolio's latest weights execute at selected NYSE session events.",
+    description: "Manage immediate and calendar-based rebalance rules.",
     getId: (configuration: PortfolioRebalanceConfiguration) => configuration.uid,
     adapter,
     columns: [
@@ -490,7 +499,7 @@ function buildRebalanceResource(transport: ApiTransport) {
           <ResourceIconLabelCell
             icon={<Repeat2 size={17} />}
             label={configuration.name}
-            meta={configuration.description ?? undefined}
+            meta={configuration.portfolio_configuration_uid ? "Created with a portfolio" : configuration.description ?? undefined}
           />
         ),
       },
@@ -498,7 +507,7 @@ function buildRebalanceResource(transport: ApiTransport) {
         id: "strategy",
         header: "Strategy",
         getValue: (configuration) => configuration.strategy,
-        renderCell: () => <ResourceStatusCell label={REBALANCE_STRATEGY_LABEL} tone="neutral" />,
+        renderCell: (configuration) => <ResourceStatusCell label={strategyLabel(configuration.strategy)} tone="neutral" />,
       },
       {
         id: "calendar-identifier",
@@ -508,7 +517,7 @@ function buildRebalanceResource(transport: ApiTransport) {
       {
         id: "rebalance-event",
         header: "Market Event",
-        getValue: (configuration) => formatRebalanceEvent(
+        getValue: (configuration) => configuration.strategy === "immediate_signal" ? "On observation" : formatRebalanceEvent(
           configuration.rebalance_event,
           configuration.event_offset_seconds,
         ),
@@ -516,7 +525,7 @@ function buildRebalanceResource(transport: ApiTransport) {
       {
         id: "rebalance-cadence",
         header: "Cadence",
-        getValue: (configuration) => formatRebalanceCadence(
+        getValue: (configuration) => configuration.strategy === "immediate_signal" ? "Each update" : formatRebalanceCadence(
           configuration.rebalance_cadence,
           configuration.rebalance_weekday,
         ),
@@ -551,7 +560,7 @@ function PortfolioValueChart({ observations }: { observations: PortfolioValueObs
     return (
       <div className="portfolio-chart__empty">
         <p>No portfolio values have been published yet.</p>
-        <span>Run the portfolio Job to produce the first analytical observation.</span>
+        <span>A successful run can still be waiting for the first eligible rebalance and valuation price.</span>
       </div>
     );
   }
@@ -659,12 +668,50 @@ function PortfolioValueChart({ observations }: { observations: PortfolioValueObs
   );
 }
 
+function timing(time: string | null, recorded: boolean) {
+  return (time ? formatDateTime(time) : "No date available") + (recorded ? " · Recorded" : " · Pending");
+}
+
+function RunHistory({ transport, uid }: { transport: ApiTransport; uid: string }) {
+  const [runs, setRuns] = useState<PortfolioRun[]>();
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setError("");
+    setRuns(undefined);
+    createApiClient(transport).get<PortfolioRun[]>(
+      `${API_ENDPOINTS.portfolioConfigurations}/${encodeURIComponent(uid)}/runs?limit=10`, controller.signal,
+    ).then(rows => { if (!controller.signal.aborted) setRuns(rows); }).catch(reason => {
+      if (!controller.signal.aborted) setError(formatError(reason));
+    });
+    return () => controller.abort();
+  }, [open, transport, uid]);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Recent portfolio runs</summary>
+    {error ? <p role="alert">{error}</p> : !runs ? <p>Loading runs…</p> : !runs.length ? <p>No runs yet.</p> :
+      <ol>{runs.map(run => <li key={run.uid}>{formatDateTime(run.execution_start)} · {run.status}
+        {run.failure_message && <p>{run.failure_message}</p>}
+        {run.first_rebalance && <p>{run.first_rebalance.message || timing(run.first_rebalance.first_rebalance_at, run.first_rebalance.rebalanced)}</p>}
+      </li>)}</ol>}
+  </details>;
+}
+
+interface PortfolioLinks {
+  account: (item: Account) => void;
+  signal: (item: SignalDefinition) => void;
+  bars: (uid: string) => void;
+}
+
 function PortfolioDetail({
+  links,
   configuration,
   transport,
   onBack,
   onChanged,
 }: {
+  links?: PortfolioLinks;
   configuration: PortfolioConfiguration;
   transport: ApiTransport;
   onBack: () => void;
@@ -704,6 +751,7 @@ function PortfolioDetail({
 
   const resolved = detail ?? configuration;
   const canonicalPortfolio = detail?.canonical_portfolio;
+  const account = resolved.account_uid ? accountLookup.byUid.get(resolved.account_uid) : null;
   const accountDisplay = resolved.adopted
     ? accountName(accountLookup.byUid, resolved.account_uid)
     : "Not adopted";
@@ -762,12 +810,12 @@ function PortfolioDetail({
       ) : undefined}
       headerActions={(
         <>
-          <button className="button button--secondary" type="button" onClick={() => void toggleScheduled()} disabled={schedulePending || loading}>
+          <Button variant="secondary" type="button" onClick={() => void toggleScheduled()} disabled={schedulePending || loading}>
             {resolved.scheduled ? "Pause" : "Resume"}
-          </button>
-          <button className="button button--secondary" type="button" onClick={onBack}>
+          </Button>
+          <Button variant="secondary" type="button" onClick={onBack}>
             Back to portfolios
-          </button>
+          </Button>
         </>
       )}
       summary={(
@@ -779,13 +827,13 @@ function PortfolioDetail({
               title: resolved.name,
             },
             badges: [
-              { key: "strategy", label: REBALANCE_STRATEGY_LABEL, tone: "default" },
+              { key: "strategy", label: strategyLabel(resolved.rebalance_strategy), tone: "default" },
               ...(resolved.adopted
                 ? []
                 : [{ key: "adoption", label: "Not adopted", tone: "warning" as const }]),
               {
                 key: "materialization",
-                label: canonicalPortfolio?.materialized ? "Materialized" : "Awaiting first run",
+                label: canonicalPortfolio?.materialized ? "Materialized" : "No published values",
                 tone: canonicalPortfolio?.materialized ? "success" : "default",
               },
             ],
@@ -888,6 +936,12 @@ function PortfolioDetail({
             </p>
           </ApplicationCard>
 
+          {links && <div className="form-actions">
+            {account && <Button variant="secondary" onClick={() => links.account(account)}>View account</Button>}
+            {definition && <Button variant="secondary" onClick={() => links.signal(definition)}>View signal</Button>}
+            {detail.bars_configuration_uid && <Button variant="secondary"
+              onClick={() => links.bars(detail.bars_configuration_uid!)}>Inspect bars</Button>}
+          </div>}
           <section className="portfolio-detail-panels" aria-label="Portfolio configuration details">
             <details className="portfolio-detail-panel" open>
               <summary className="portfolio-detail-panel__summary">
@@ -913,13 +967,19 @@ function PortfolioDetail({
                   <h3>Rebalance</h3>
                   <dl className="portfolio-detail-tree">
                     <div><dt>Rebalance policy</dt><dd>{detail.linked_rebalance.name}</dd></div>
-                    <div><dt>Rebalance strategy</dt><dd>{REBALANCE_STRATEGY_LABEL}</dd></div>
+                    <div><dt>Rebalance strategy</dt><dd>{strategyLabel(detail.linked_rebalance.strategy)}</dd></div>
                     <div><dt>Rebalance calendar</dt><dd>{formatRebalanceCalendar(detail.linked_rebalance)}</dd></div>
+                    <div><dt>First rebalance</dt><dd>{timing(detail.first_rebalance_at, detail.first_rebalance_recorded)}</dd></div>
+                    <div><dt>Latest weights effective</dt><dd>{timing(detail.weights_effective_at, detail.weights_effective_recorded)}</dd></div>
+                    {detail.linked_rebalance.strategy === "calendar_event_signal" && <>
                     <div><dt>Rebalance event</dt><dd>{formatRebalanceEvent(detail.linked_rebalance.rebalance_event, detail.linked_rebalance.event_offset_seconds)}</dd></div>
                     <div><dt>Rebalance cadence</dt><dd>{formatRebalanceCadence(detail.linked_rebalance.rebalance_cadence, detail.linked_rebalance.rebalance_weekday)}</dd></div>
+                    </>}
                     <div><dt>Rebalance description</dt><dd>{detail.linked_rebalance.description ?? "No description"}</dd></div>
+                    {detail.key && <div><dt>Application key</dt><dd>{detail.key}</dd></div>}
                     <div><dt>Portfolio description</dt><dd>{detail.canonical_portfolio.description ?? detail.description ?? "No description"}</dd></div>
                   </dl>
+                  <RunHistory transport={transport} uid={configuration.uid} />
                 </section>
               </div>
             </details>
@@ -941,7 +1001,7 @@ function PortfolioDetail({
                     <div><dt>Daily bars update</dt><dd>{detail.linked_bars.enabled ? (detail.linked_bars.scheduled ? "Included" : "On demand") : "Disabled"}</dd></div>
                     <div><dt>Source account</dt><dd>{detail.linked_bars.account_name} · {formatEnvironment(detail.linked_bars.account_environment)}</dd></div>
                     <div><dt>Asset scope</dt><dd>{detail.linked_bars.asset_source_name}{detail.linked_bars.asset_count === null ? "" : ` · ${detail.linked_bars.asset_count} assets`}</dd></div>
-                    <div><dt>Bars profile</dt><dd>{detail.linked_bars.frequency_id} · {detail.linked_bars.feed.toUpperCase()} · {detail.linked_bars.adjustment} adjusted</dd></div>
+                    <div><dt>Bars profile</dt><dd>{detail.linked_bars.frequency_id} · {detail.linked_bars.feed.toUpperCase()} · {detail.linked_bars.adjustment === "raw" ? "Unadjusted" : "Adjustment " + detail.linked_bars.adjustment}</dd></div>
                   </dl>
                 </section>
                 <section className="portfolio-detail-subpanel">
@@ -981,7 +1041,7 @@ function PortfolioDetail({
                     <div><dt>Calendar</dt><dd>{detail.canonical_portfolio.calendar_name ?? "Not materialized"}{detail.canonical_portfolio.calendar_type ? ` · ${detail.canonical_portfolio.calendar_type}` : ""}</dd></div>
                     <div><dt>Calendar timezone</dt><dd>{detail.canonical_portfolio.calendar_timezone ?? "Not specified"}</dd></div>
                     <div><dt>Calendar validity</dt><dd>{formatDateRange(detail.canonical_portfolio.calendar_valid_from, detail.canonical_portfolio.calendar_valid_to)}</dd></div>
-                    <div><dt>Missing-price policy</dt><dd>{detail.fail_on_missing_prices ? "Stop when a required asset has no price within the staleness limit" : "Continue without a missing price"}</dd></div>
+                    <div><dt>Missing-price policy</dt><dd>{detail.fail_on_missing_prices ? "Stop when a required asset has no price within the staleness limit" : "Flag stale valuations. A held asset without a usable price still stops the run."}</dd></div>
                     <div><dt>Configuration created</dt><dd>{formatDateTime(detail.created_at)}</dd></div>
                     <div><dt>Configuration updated</dt><dd>{formatDateTime(detail.updated_at)}</dd></div>
                   </dl>
@@ -992,7 +1052,9 @@ function PortfolioDetail({
 
           <aside className="workflow-guidance" aria-label="Portfolio analytical limitation">
             <Info aria-hidden="true" size={18} />
-            <p>This is an analytical calendar-executed reconstruction. At each configured session event it applies the latest weights given at or before that event; it does not model execution latency, fills, impact, or slippage beyond the configured commission fee.</p>
+            <p>{detail.rebalance_strategy === "immediate_signal"
+                ? "The portfolio responds to each new observation during a trading session or at the next open."
+                : "At each selected market event the portfolio uses the latest eligible weights."} Each asset trades at its first eligible observed price after the weights arrive. The calculation excludes market impact, partial fills and slippage.</p>
           </aside>
         </div>
       ) : null}
@@ -1010,17 +1072,21 @@ const DEFINITION_DELETE_NOTES: Record<NonNullable<PortfolioDeleteResponse["signa
 export function PortfoliosPage({
   transport,
   section = "portfolios",
+  initialPortfolio,
+  links,
 }: {
   transport: ApiTransport;
   section?: PortfolioSection;
+  initialPortfolio?: PortfolioConfiguration | null;
+  links?: PortfolioLinks;
 }) {
   const api = useMemo(() => createApiClient(transport), [transport]);
   const [accountFilter, setAccountFilter] = useState("");
   const [signalFilter, setSignalFilter] = useState("");
-  const accountLookup = useAccountLookup(transport);
+  const accountLookup = useAccountLookup(transport, 0, section === "portfolios");
   // The filtered account's signals, or every account's: they name the rows the list shows and
   // are the signal filter's options.
-  const definitionLookup = useSignalDefinitionLookup(transport, 0, accountFilter || undefined);
+  const definitionLookup = useSignalDefinitionLookup(transport, 0, accountFilter || undefined, section === "portfolios");
   const portfolioDefinition = useMemo(
     () => buildPortfolioResource(transport, accountLookup.byUid, definitionLookup.byUid),
     [accountLookup.byUid, definitionLookup.byUid, transport],
@@ -1056,7 +1122,7 @@ export function PortfoliosPage({
   ], [accountFilter, accountLookup.byUid, accountLookup.items, definitionLookup.items, signalFilter]);
   const rebalanceDefinition = useMemo(() => buildRebalanceResource(transport), [transport]);
   const manageRebalances = section === "rebalances";
-  const [selectedPortfolio, setSelectedPortfolio] = useState<PortfolioConfiguration | null>(null);
+  const [selectedPortfolio, setSelectedPortfolio] = useState<PortfolioConfiguration | null>(initialPortfolio ?? null);
   const [mutation, setMutation] = useState<MutationState>({ state: "idle" });
   const [portfolioRefreshKey, setPortfolioRefreshKey] = useState(0);
   const [rebalanceRefreshKey, setRebalanceRefreshKey] = useState(0);
@@ -1085,11 +1151,18 @@ export function PortfoliosPage({
 
   const busy = mutation.state === "loading";
 
+  const [runRevision, setRunRevision] = useState(0);
+  const job = useJobRun(transport, () => {
+    setPortfolioRefreshKey(value => value + 1);
+    setRunRevision(value => value + 1);
+  });
+
   async function runPortfolio(item: PortfolioConfiguration) {
     setMutation({ state: "loading", label: `Starting ${item.name}` });
     try {
-      const result = await api.post<PortfolioJobRunAccepted>(`${API_ENDPOINTS.portfolioConfigurations}/${encodeURIComponent(item.uid)}/actions/run`, {});
-      setMutation({ state: "success", message: `${item.name}: JobRun ${result.job_run_uid} was accepted.` });
+      const result = await api.post<JobRunAccepted>(`${API_ENDPOINTS.portfolioConfigurations}/${encodeURIComponent(item.uid)}/actions/run`, {});
+      setMutation({ state: "idle" });
+      job.track(item.name, result);
       setPortfolioRefreshKey((current) => current + 1);
     } catch (error) {
       setMutation({ state: "error", message: formatError(error) });
@@ -1138,9 +1211,12 @@ export function PortfoliosPage({
     try {
       if (deletePortfolioTarget) {
         const removal = await api.delete<PortfolioDeleteResponse>(`${API_ENDPOINTS.portfolioConfigurations}/${encodeURIComponent(deletePortfolioTarget.uid)}`);
+        const inline = removal.rebalance_configuration?.state;
+        const ruleNote = inline === "deleted" ? " Its inline rebalance rule was deleted." :
+          inline === "followed" ? " Another portfolio uses the rebalance rule, so it was kept." : "";
         const definitionState = removal?.signal_definition?.state;
         const definitionNote = definitionState ? DEFINITION_DELETE_NOTES[definitionState] ?? "" : "";
-        setMutation({ state: "success", message: `Deleted ${deletePortfolioTarget.name}. The portfolio is retired and its own bars configuration deleted; its published values were retained.${definitionNote}` });
+        setMutation({ state: "success", message: `Deleted ${deletePortfolioTarget.name}. The portfolio is retired and its own bars configuration deleted; its published values were retained.${definitionNote}${ruleNote}` });
         setDeletePortfolioTarget(null);
         setPortfolioRefreshKey((current) => current + 1);
       } else if (deleteRebalanceTarget) {
@@ -1161,17 +1237,18 @@ export function PortfoliosPage({
     {
       id: "run-portfolio",
       label: "Run now",
-      disabled: (item) => item.job?.image_status !== "ready",
+      disabled: (item) => job.pending || busy || item.job?.image_status !== "ready" ||
+        ["PENDING", "QUEUED", "STARTED", "RUNNING"].includes(item.latest_run_status ?? ""),
       onSelect: (item) => void runPortfolio(item),
     },
     { id: "delete-portfolio", label: "Delete", tone: "danger", onSelect: setDeletePortfolioTarget },
-  ], []);
+  ], [busy, job.pending, api]);
   const rebalancePrimaryActions = useMemo(() => [
     { id: "create-rebalance", label: "Create rebalance configuration", tone: "primary" as const, disabled: rebalanceFormOpen, onSelect: openCreateRebalance },
   ], [rebalanceFormOpen]);
   const rebalanceRowActions = useMemo<readonly ResourceRowAction<PortfolioRebalanceConfiguration>[]>(() => [
     { id: "edit-rebalance", label: "Edit", onSelect: openEditRebalance },
-    { id: "delete-rebalance", label: "Delete", tone: "danger", onSelect: setDeleteRebalanceTarget },
+    { id: "delete-rebalance", label: "Delete", tone: "danger", disabled: item => Boolean(item.portfolio_configuration_uid), onSelect: setDeleteRebalanceTarget },
   ], []);
 
   return (
@@ -1181,7 +1258,7 @@ export function PortfoliosPage({
           eyebrow="Portfolios"
           title={manageRebalances ? "Rebalance Configurations" : "Portfolios"}
           description={manageRebalances
-            ? "Maintain reusable CalendarEventSignal policies that execute a portfolio's latest weights at selected NYSE session events."
+            ? "Choose how each portfolio responds to new weights, immediately or at a scheduled market event."
             : "Each portfolio belongs to one account and follows one of its signals. The account owner's application creates them and publishes the signals' weights; the shared portfolio Job declared in the connector's workflow runs every portfolio. Inspect and run them here; the account's owner can also pause, resume, or delete them."}
         />
 
@@ -1189,10 +1266,10 @@ export function PortfoliosPage({
           <ApplicationCard header={<h2>{editingRebalance ? "Edit rebalance configuration" : "Create rebalance configuration"}</h2>}>
             <form className="workflow-form" onSubmit={submitRebalance}>
               <div className="form-grid">
-                <label className="field">Name<input value={rebalanceDraft.name} onChange={(event) => updateRebalanceDraft({ name: event.target.value })} placeholder="NYSE close" disabled={busy} /></label>
-                <label className="field field--wide">Description <span>Optional</span><textarea rows={2} value={rebalanceDraft.description} onChange={(event) => updateRebalanceDraft({ description: event.target.value })} disabled={busy} /></label>
+                <Field label="Name"><Input value={rebalanceDraft.name} onChange={(event) => updateRebalanceDraft({ name: event.target.value })} placeholder={rebalanceDraft.strategy === "immediate_signal" ? "New weight observations" : "NYSE close"} disabled={busy} /></Field>
+                <Field className="field--wide" label="Description" description="Optional"><Textarea rows={2} value={rebalanceDraft.description} onChange={(event) => updateRebalanceDraft({ description: event.target.value })} disabled={busy} /></Field>
                 <div className="field resource-picker-field">
-                  <label id="rebalance-strategy-label">Strategy</label>
+                  <Label id="rebalance-strategy-label">Strategy</Label>
                   <ResourcePicker
                     ariaLabelledBy="rebalance-strategy-label"
                     disabled={busy}
@@ -1206,8 +1283,8 @@ export function PortfoliosPage({
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="rebalance-calendar">Calendar</label>
-                  <input
+                  <Label htmlFor="rebalance-calendar">Calendar</Label>
+                  <Input
                     id="rebalance-calendar"
                     readOnly
                     value={formatRebalanceCalendar({ calendar_identifier: rebalanceDraft.calendarIdentifier, session_label: rebalanceDraft.sessionLabel })}
@@ -1219,16 +1296,17 @@ export function PortfoliosPage({
                       : "This configuration's calendar was set outside this application; saving keeps it."}
                   </small>
                 </div>
-                <label className="field">Market event
+                {rebalanceDraft.strategy === "calendar_event_signal" && <>
+                <Label className="field">Market event
                   <select value={rebalanceDraft.event} onChange={(event) => updateRebalanceDraft({ event: event.target.value as PortfolioRebalanceEvent })} disabled={busy}>
                     <option value="market_close">Market close</option>
                     <option value="market_open">Market open</option>
                   </select>
-                </label>
+                </Label>
                 <div className="field">
-                  <label htmlFor="rebalance-event-offset">Event offset (seconds)</label>
+                  <Label htmlFor="rebalance-event-offset">Event offset (seconds)</Label>
                   <div className="field-input-with-unit">
-                    <input
+                    <Input
                       id="rebalance-event-offset"
                       type="number"
                       step={1}
@@ -1240,31 +1318,35 @@ export function PortfoliosPage({
                     />
                     <span className="field-input-with-unit__unit" aria-hidden="true">s</span>
                   </div>
-                  <small id="rebalance-event-offset-help" className="field-help">0 is the actual exchange event time. Negative values rebalance before it and positive values after it; -900 is 15 minutes before.</small>
+                  <small id="rebalance-event-offset-help" className="field-help">0 is the actual exchange event time. Negative values move the decision earlier and positive values move it later. Use -900 for 15 minutes before.</small>
                 </div>
-                <label className="field">Cadence
+                <Label className="field">Cadence
                   <select value={rebalanceDraft.cadence} onChange={(event) => updateRebalanceDraft({ cadence: event.target.value as PortfolioRebalanceCadence })} disabled={busy}>
                     <option value="every_session">Every session</option>
                     <option value="weekly">Weekly</option>
                   </select>
-                </label>
+                </Label>
                 {rebalanceDraft.cadence === "weekly" ? (
                   <div className="field">
-                    <label htmlFor="rebalance-weekday">Weekday</label>
+                    <Label htmlFor="rebalance-weekday">Weekday</Label>
                     <select id="rebalance-weekday" value={rebalanceDraft.weekday} onChange={(event) => updateRebalanceDraft({ weekday: Number(event.target.value) })} disabled={busy} aria-describedby="rebalance-weekday-help">
                       {rebalanceWeekdayOptions.map((weekday) => <option key={weekday} value={weekday}>{formatWeekday(weekday)}</option>)}
                     </select>
                     <small id="rebalance-weekday-help" className="field-help">Only sessions on this calendar-local weekday rebalance; a week whose session that day is a holiday has none.</small>
                   </div>
                 ) : null}
+                </>}
               </div>
-              {rebalanceSchedule ? (
+              {editingRebalance && editingRebalance.strategy !== rebalanceDraft.strategy && <p role="alert">Changing strategy affects the timing for every portfolio using this rule.</p>}
+              {rebalanceDraft.strategy === "immediate_signal" ? (
+                <p className="form-note">Each new set of weights triggers a decision during the session or at the next market open.</p>
+              ) : rebalanceSchedule ? (
                 <p className="form-note" role="status">{describeRebalanceSchedule(rebalanceSchedule)}</p>
               ) : (
                 <p className="form-error" role="alert">Enter the event offset as a whole number of seconds.</p>
               )}
-              <div className="workflow-guidance"><Info aria-hidden="true" size={18} /><p>CalendarEventSignal executes, at each selected session event, the portfolio's latest weights given at or before it. Weights given after the event first become eligible at the next one. It does not model execution delay, partial fills, volume participation, market impact, or slippage beyond the portfolio commission fee.</p></div>
-              <div className="form-actions"><button className="button button--primary" type="submit" disabled={!rebalanceRequest || busy}>{editingRebalance ? "Save changes" : "Create configuration"}</button><button className="button button--secondary" type="button" onClick={() => setRebalanceFormOpen(false)} disabled={busy}>Cancel</button></div>
+              <div className="workflow-guidance"><Info aria-hidden="true" size={18} /><p>A decision uses the latest eligible weights. Each asset trades at its first in-session price at or after the decision and strictly after the weight observation. With daily bars, this can mean waiting for the next close.</p></div>
+              <div className="form-actions"><Button variant="primary" type="submit" disabled={!rebalanceRequest || busy}>{editingRebalance ? "Save changes" : "Create configuration"}</Button><Button variant="secondary" type="button" onClick={() => setRebalanceFormOpen(false)} disabled={busy}>Cancel</Button></div>
             </form>
           </ApplicationCard>
         ) : null}
@@ -1287,13 +1369,14 @@ export function PortfoliosPage({
             onClose={() => setMutation({ state: "idle" })}
           />
         ) : mutation.state === "success" ? (
-          <section className="action-result" aria-live="polite"><div className="section-heading"><h3>{mutation.message}</h3><span className="status-pill status-pill--success">Complete</span></div></section>
+          <section className="action-result" aria-live="polite"><div className="section-heading"><h3>{mutation.message}</h3><Badge variant="success">Complete</Badge></div></section>
         ) : null}
 
+        {!manageRebalances && job.panel}
         {manageRebalances ? (
           <ResourceListPage definition={rebalanceDefinition} embedded pageSize={25} primaryActions={rebalancePrimaryActions} refreshable refreshKey={rebalanceRefreshKey} rowActions={rebalanceRowActions} searchPlaceholder="Search Rebalance Configurations" />
         ) : selectedPortfolio ? (
-          <PortfolioDetail configuration={selectedPortfolio} transport={transport} onBack={() => setSelectedPortfolio(null)} onChanged={() => setPortfolioRefreshKey((current) => current + 1)} />
+          <PortfolioDetail links={links} key={runRevision} configuration={selectedPortfolio} transport={transport} onBack={() => setSelectedPortfolio(null)} onChanged={() => setPortfolioRefreshKey((current) => current + 1)} />
         ) : (
           <ResourceListPage definition={portfolioDefinition} embedded filterDefinitions={portfolioFilterDefinitions} pageSize={25} onRowActivate={setSelectedPortfolio} refreshable refreshKey={portfolioRefreshKey} rowActions={portfolioRowActions} searchPlaceholder="Search portfolios" />
         )}
@@ -1304,7 +1387,7 @@ export function PortfoliosPage({
         actionLabel="Delete"
         title={deletePortfolioTarget ? "Delete portfolio" : "Delete rebalance configuration"}
         selectionLabel={deletePortfolioTarget?.name ?? deleteRebalanceTarget?.name ?? "configuration"}
-        description={deletePortfolioTarget ? "Delete this portfolio. It is retired, not erased: it stops running, and its published values remain as its record. Its own bars configuration is deleted with it, and so is the signal definition it follows once no other portfolio follows it; the signal's weights stay with the retired portfolio. Only the portfolio's owner can delete it." : "Delete this reusable Rebalance Configuration."}
+        description={deletePortfolioTarget ? "Delete this portfolio. It is retired, not erased: it stops running, and its published values remain as its record. Its own bars configuration is deleted with it, and so is the signal definition it follows once no other portfolio follows it; the signal's weights stay with the retired portfolio. An inline rebalance rule is deleted unless another portfolio uses it. Shared rules stay. Only the portfolio's owner can delete it." : "Delete this reusable Rebalance Configuration."}
         warning={deletePortfolioTarget ? "An account whose target still holds this portfolio must drop it first." : "Deletion is blocked while a Portfolio Configuration still references this row."}
         confirmationWord="DELETE"
         confirmationValue={deleteConfirmation}

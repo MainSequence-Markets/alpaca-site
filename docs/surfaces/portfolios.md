@@ -4,7 +4,7 @@ The **Portfolios** navigation group contains three sibling applications:
 
 - **[Signals](signals.md)** inspects each account's signals and their latest weights, and lets the
   account's owner rename or delete them;
-- **Rebalance Configurations** maintains reusable calendar-event rebalance policies; and
+- **Rebalance Configurations** maintains immediate and calendar-based policies; and
 - **Portfolios** lists, inspects, and runs the connector's portfolios, and lets a portfolio's
   owner pause, resume, or delete it.
 
@@ -69,10 +69,8 @@ valuation-source observation:
   duration with its seconds (the connector's default, `86400`, is one day). Alignment never creates
   timestamps, extends the portfolio to the current time, or changes when weights apply, so there is
   no option to extend prices to now.
-- The **missing-price policy** decides what happens when a required asset, one the portfolio holds,
-  enters, or exits, has no price within that bound: either the run stops and reports the asset, or
-  the valuation is attempted without that price; no price is invented, and the run may still fail
-  if no usable valuation remains.
+- With strict price checks, a required stale valuation stops the run. With strict checks off,
+  a stale valuation is flagged. A held asset still needs a usable valuation.
 
 Persistent `InterpolatedPrices` still forward-fills gaps in the source bars, and each asset carries
 the rebalance calendar, so daily valuation observations follow the configured exchange session.
@@ -80,14 +78,17 @@ the rebalance calendar, so daily valuation observations follow the configured ex
 ## Rebalance configurations
 
 Open **Rebalance Configurations** directly from the **Portfolios** navigation group to create,
-edit, or delete reusable policies. The only strategy is `CalendarEventSignal`: at each selected
-persisted calendar event it executes the portfolio's latest weights given at or before that event.
-Weights given after the event first become eligible at the next one, and early closes use their
-actual persisted close times.
+edit, or delete policies. Both strategies use the selected trading session. New policies use
+the regular NYSE calendar, including early closes. Editing keeps the existing calendar.
 
-Alpaca trades US equities, so new policies use the persisted `NYSE` calendar's `regular` session;
-the form shows the calendar read-only. Editing a policy keeps the calendar it already stores. The
-form chooses:
+- **Immediate Signal** decides when weights arrive during a session or at the next open.
+- **Calendar Event Signal** uses the latest eligible weights at the selected market event.
+
+Each asset trades at its first observed in-session price at or after the decision and strictly
+after the weights were observed. With daily bars a decision at noon can fill at that day's
+close. Weights arriving at that close must wait for a later price.
+
+For **Calendar Event Signal**, choose the following settings.
 
 - **Market event**: market close (the default) or market open;
 - **Event offset (seconds)**: a whole number of seconds from the actual event; `0` is the event
@@ -99,7 +100,7 @@ form chooses:
 
 A line under the fields describes the result, such as "Rebalances 15 min before market close of
 each NYSE regular session that falls on a Wednesday." Create and **Save changes** send every field
-of the connector's rebalance request model:
+of the connector’s calendar-based rebalance request model. Immediate Signal omits the event fields.
 
 ```json
 {
@@ -117,7 +118,7 @@ of the connector's rebalance request model:
 
 The list shows each policy's calendar, market event with its offset, and cadence.
 
-This is a calendar-executed reconstruction. The backtest does not model execution latency, partial
+Both strategies are analytical. The backtest does not model execution latency, partial
 fills, volume participation, market impact, or slippage beyond the configured commission fee.
 
 ## Running and inspecting
@@ -129,6 +130,11 @@ published weights, and the migrated persistent interpolation storage. A run firs
 its weights need, so it works right after new weights (connector issue #39); if that fetch fails,
 it values with the prices already stored. It then updates interpolation and calculates the
 ms-markets portfolio.
+
+A submitted Job can still be queued. The page checks its status until a terminal result.
+Expand **Recent portfolio runs** for the last ten results and any failure or rebalance message.
+A successful run can still be waiting for an eligible close. **First rebalance** and **Latest
+weights effective** distinguish an expected date from one already recorded by the calculation.
 
 Select a row to load its business-facing detail on demand. The detail shows its account and the
 signal it follows, how many assets the signal's weights cover and when they were first and last
@@ -151,7 +157,8 @@ Alpha and beta are omitted because no benchmark is configured.
 running, and its published values remain as its record, as do the shared Job's past runs. Its own
 bars configuration is deleted with it, and so is the signal definition it follows once no other
 portfolio follows it (connector issue #38); the signal's weights stay with the retired portfolio.
-The success message says whether the definition went, stays because another portfolio follows it,
+An inline rebalance configuration goes with the portfolio unless another portfolio uses it.
+Shared rules stay. The success message says whether the definition went, stays because another portfolio follows it,
 or could not be deleted, in which case the owner deletes it from **Signals**. An account whose
 target still holds the portfolio blocks the deletion until the account drops it. Deleting the
 account deletes all of its portfolios ([Accounts](accounts.md#removing-keys-and-deleting-an-account)).

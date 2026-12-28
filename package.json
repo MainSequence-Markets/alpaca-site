@@ -8,6 +8,8 @@
     "dev": "vite",
     "dev:stack": "node scripts/dev-stack.mjs",
     "dev:stack:check": "node scripts/dev-stack.mjs --check",
+    "test:contract": "node tests/api-contract.mjs",
+    "test:local": "node tests/local-integration.mjs",
     "test:launch": "node --test tests/local-launch.test.mjs",
     "build": "npm run build:app && npm run build:docs",
     "build:e2e": "vite build --mode e2e && npm run build:docs",
@@ -22,8 +24,8 @@
     "build:docs": "npm run docs:sync && docusaurus build documentation --out-dir ../dist/docs"
   },
   "dependencies": {
-    "@dev-mainsequence/command-center-ai": "^0.0.13",
-    "@dev-mainsequence/command-center-sdk": "^0.5.17",
+    "@dev-mainsequence/command-center-ai": "^0.0.20",
+    "@dev-mainsequence/command-center-sdk": "^0.5.23",
     "lucide-react": "^0.500.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"

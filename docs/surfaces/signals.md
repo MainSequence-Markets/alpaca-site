@@ -12,10 +12,11 @@ and when it last changed. The **Account** filter narrows it to one account's sig
 Select a row to open the signal. Its detail shows the account, the application key, when the
 latest weights were published, the number of assets, and two tables:
 
-- **Latest weights**: up to the latest five observations, newest first, one row per asset, read from
-  `GET /v1/signal-definitions/{uid}/weights?limit=5`. A dash marks an asset that was not part of an
-  observation.
-- **Portfolios that follow it**, with their scheduled-run state and latest run.
+- **Latest weights** loads up to 100 observations, newest first. Dates run down the left in
+  UTC. Assets appear across the top. Search by ticker or name, select a 5, 25 or 100 observation
+  window, or switch **Rows** to **Assets**. A reported zero remains zero.
+- **Portfolios that follow it** shows the scheduled state and latest run. Select a row to inspect
+  the portfolio, its rebalance timing and its performance.
 
 Like every detail page, it shows names rather than internal UIDs.
 
