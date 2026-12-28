@@ -891,6 +891,12 @@ function operationResponse(operation) {
   };
 }
 
+// Serve the same Command Center fixture on a second real origin for the SDK handshake.
+createServer((_request, response) => {
+  response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  response.end(hostHtml);
+}).listen(4277, HOST);
+
 createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", `http://${HOST}:${PORT}`);
   if (request.method === "OPTIONS") {

@@ -186,7 +186,7 @@ discovery columns, its owner refusals, and its delete preflight.
 
 ## Runtime configuration
 
-- `VITE_COMMAND_CENTER_ORIGIN`: exact trusted parent origin for the iframe protocol.
+- `VITE_COMMAND_CENTER_ORIGIN` gives the main trusted parent. The SDK also accepts the platform’s list of approved parents from `VITE_COMMAND_CENTER_ORIGINS`.
 - `VITE_FASTAPI_RESOURCE_RELEASE_UID`: public target FastAPI ResourceRelease UID.
 - `VITE_API_BASE_URL`: the local API URL the Vite dev server proxies to, and the end-to-end
   fixture API; it is ignored by production builds.

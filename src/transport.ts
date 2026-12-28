@@ -159,6 +159,7 @@ export function useAlpacaApiTransport(): ApplicationTransportState {
     const client = createStaticSiteIframeClient({
       channel: CHANNEL,
       hostOrigin,
+      hostOrigins: import.meta.env.VITE_COMMAND_CENTER_ORIGINS,
       parentWindow: window.parent,
       onContext(nextContext) {
         applyContextTheme(nextContext);

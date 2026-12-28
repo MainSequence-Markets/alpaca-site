@@ -63,7 +63,8 @@ known, and closing the rail keeps the page as it was.
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_COMMAND_CENTER_ORIGIN` | Exact trusted parent origin for the iframe protocol |
+| `VITE_COMMAND_CENTER_ORIGIN` | Main Command Center origin for builds that supply a single parent |
+| `VITE_COMMAND_CENTER_ORIGINS` | All trusted Command Center origins supplied by the platform. The SDK binds the session to the first authorized parent that initializes it. |
 | `VITE_FASTAPI_RESOURCE_RELEASE_UID` | Public target FastAPI ResourceRelease UID |
 | `VITE_API_BASE_URL` | Local API origin (`http://127.0.0.1:8321`) the dev server proxies to, and the end-to-end fixture API; ignored by normal production builds |
 | `MAINSEQUENCE_CLI` | Dev server only, not a `VITE_` value: the Main Sequence CLI whose `auth token` authenticates local API requests; defaults to `mainsequence` on `PATH` |

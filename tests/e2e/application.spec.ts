@@ -1291,6 +1291,14 @@ async function fixtureRequestLog(request: APIRequestContext): Promise<FixtureReq
   return ((await response.json()) as { requests: FixtureRequestLogEntry[] }).requests;
 }
 
+test("accepts a second platform-approved Command Center origin for the iframe", async ({ page }) => {
+  await page.goto("http://127.0.0.1:4277/");
+  const app = page.frameLocator('iframe[title="Alpaca Connectors"]');
+  await expect(app.getByRole("heading", { name: "Alpaca assets", exact: true })).toBeVisible();
+  await expect(app.getByRole("columnheader").first()).toBeVisible();
+  await expect(app.locator("html")).toHaveAttribute("data-theme-id", "main-sequence-space");
+});
+
 test("uses delegated FastAPI credentials and applies host theme updates", async ({ page, request }) => {
   await request.delete(`${E2E_API_ORIGIN}/__requests`);
   await page.goto("http://127.0.0.1:4274/");
