@@ -30,9 +30,18 @@ const program = ts.createProgram([resolve(SITE_ROOT, "src/api.ts")], { noEmit: t
 const checker = program.getTypeChecker();
 const source = program.getSourceFile(resolve(SITE_ROOT, "src/api.ts"));
 
+// Both endpoints expose the same operation. Resolve its component from the wire
+// contract so moving a Python model between packages cannot break this check.
+const syncPath = paths.accounts + "/{account_uid}/actions/sync";
+const operationPath = "/v1/operations/{operation_uid}";
+const responseRef = (method, path) => api.paths[path]?.[method]?.responses[200]?.content?.["application/json"]?.schema?.$ref;
+const syncRef = responseRef("post", syncPath);
+assert.match(syncRef, /^#\/components\/schemas\/[^/]+$/, "Missing account sync response schema");
+assert.equal(responseRef("get", operationPath), syncRef, "Account sync and operation lookup must agree");
+
 const projections = {
   AssetRegistrationExecuteResponse: "AssetRegistrationExecuteResponse",
-  AccountSync: "AccountSyncOperationResponse",
+  AccountSync: syncRef.split("/").at(-1),
   BarConfiguration: "BarConfigurationResponse",
   BarResolution: "BarConfigurationResolutionResponse",
   MarketDataset: "MarketDataDatasetResponse",
@@ -48,6 +57,7 @@ const projections = {
 for (const [view, schema] of Object.entries(projections)) {
   const declaration = source.statements.find(node => ts.isInterfaceDeclaration(node) && node.name.text === view);
   assert.ok(declaration, view);
+  assert.ok(schemas[schema]?.properties, `Missing response schema for ${view} (${schema})`);
   for (const field of checker.getTypeAtLocation(declaration).getProperties()) {
     assert.ok(Object.hasOwn(schemas[schema].properties, field.name), `${schema} no longer returns ${view}.${field.name}`);
   }
@@ -59,7 +69,7 @@ assert.deepEqual(Object.keys(schemas.PortfolioJobRunAcceptedResponse.properties)
 
 for (const path of Object.values(paths)) assert.ok(api.paths[path], `Missing ${path}`);
 for (const [method, path, status] of [
-  ["post", paths.accounts + "/{account_uid}/actions/sync", 200],
+  ["post", syncPath, 200],
   ["get", paths.accounts + "/{account_uid}/holdings", 200],
   ["get", paths.accounts + "/{account_uid}/holdings/latest", 200],
   ["post", paths.barConfigurations + "/{configuration_uid}/actions/resolve", 200],
