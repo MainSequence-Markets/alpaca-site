@@ -69,13 +69,25 @@ test("Bars resolves once, scopes the history and waits for the update outcome", 
 
 test("a failed account sync is visible even on HTTP 200 and a deferred allocation keeps the snapshot", async ({ page }) => {
   let syncs = 0;
-  await page.route("**/v1/accounts/account-paper/actions/sync", async route => {
+  await page.route("**/v1/accounts/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/actions/sync", async route => {
     syncs++;
-    await route.fulfill({ json: syncs === 1
-      ? { status: "failed", error: { message: "Positions unavailable" }, result: null, steps: [] }
-      : { status: "succeeded", steps: [], error: null, result: { holdings_set_uid: "new-snapshot", holdings_rows: 2, time_index: "2026-10-01T20:00:00Z",
-        lines: [], allocation_applied: false, allocation_deferred: { message: "Awaiting a rebalance",
-          portfolios: [{ portfolio_uid: "portfolio-1", first_rebalance_at: null, recorded: false }] } } } });
+    expect(route.request().postData()).toBeNull();
+    const timestamp = "2026-10-01T20:00:00Z";
+    const failed = syncs === 1;
+    const status = failed ? "failed" : "succeeded";
+    await route.fulfill({ json: {
+      action:"account_sync", operation_uid:"44444444-4444-4444-8444-44444444444"+syncs,
+      request:{account_uid:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}, status, current_step:null,
+      created_at:timestamp, updated_at:timestamp, completed_at:timestamp,
+      steps:[{key:"capture_holdings",label:"Capture holdings",status}],
+      error:failed ? {code:"positions_unavailable",message:"Positions unavailable"} : null,
+      result:failed ? null : {
+        account_uid:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",holdings_set_uid:"33333333-3333-4333-8333-333333333333",
+        holdings_rows:2,time_index:timestamp,lines:[],allocation_applied:false,
+        allocation_deferred:{code:"portfolio_rebalance_pending",message:"Awaiting a rebalance",
+          portfolios:[{portfolio_uid:"55555555-5555-4555-8555-555555555555", first_rebalance_at:"2026-10-02T13:30:00Z",recorded:false}]},
+      },
+    } });
   });
   await page.goto("/accounts");
   await page.getByText("Paper account", { exact: true }).first().click();
@@ -87,7 +99,8 @@ test("a failed account sync is visible even on HTTP 200 and a deferred allocatio
   await sync.click();
   await expect(page.getByText(/Snapshot saved/)).toBeVisible();
   await expect(page.getByText(/Allocation deferred/)).toBeVisible();
-  const history = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/account-paper/holdings"));
+  await expect(page.getByText(/Pending first rebalance/)).toContainText("2026-10-02T13:30:00Z");
+  const history = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/holdings"));
   await page.getByRole("button", { name: "View holdings history" }).click();
   expect(new URL((await history).url()).searchParams.get("ordering")).toBe("-time_index");
   await expect(page.getByRole("row", { name: /USD/ }).first()).toBeVisible();

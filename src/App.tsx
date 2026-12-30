@@ -1,3 +1,4 @@
+import {connectorSessionKey} from "@dev-mainsequence/markets-connectors";
 import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
 import { readPages } from "./lookups";
 import {
@@ -34,7 +35,7 @@ import {
   type PortfolioConfiguration,
   type SignalDefinition,
 } from "./api";
-import { useAlpacaApiTransport, type ApplicationTransportStatus } from "./transport";
+import { FASTAPI_RELEASE_UID, useAlpacaApiTransport, type ApplicationTransportStatus } from "./transport";
 import { AccountsPage } from "./accounts";
 import { AlpacaAgentAssistant, DockedAlpacaAgentRail, LOCAL_AGENT_REQUESTED, useSiteAgent } from "./assistant";
 import { AssetResourceList } from "./assetResource";
@@ -553,6 +554,17 @@ function AssetsPage({ transport }: { transport: ApiTransport }) {
 
 export default function App() {
   const transportState = useAlpacaApiTransport();
+  const sessionKey = connectorSessionKey({
+    provider:"alpaca", market:"equities", release:FASTAPI_RELEASE_UID || "local",
+    user:transportState.context?.userUid || "local",
+  });
+  return <SessionApp key={sessionKey} sessionKey={sessionKey} transportState={transportState} />;
+}
+
+function SessionApp({sessionKey, transportState}: {
+  sessionKey:string;
+  transportState:ReturnType<typeof useAlpacaApiTransport>;
+}) {
   const [route, setRoute] = useState<RouteId>(() => routeFromPath(window.location.pathname));
   const [linked, setLinked] = useState<{
     portfolio?: PortfolioConfiguration; account?: Account; signal?: SignalDefinition; barsUid?: string;
@@ -659,7 +671,7 @@ export default function App() {
         ) : route === "assets" ? (
           <AssetsPage transport={transportState.transport} />
         ) : route === "accounts" ? (
-          <AccountsPage initialAccount={linked.account} transport={transportState.transport} />
+          <AccountsPage sessionKey={sessionKey} initialAccount={linked.account} transport={transportState.transport} />
         ) : route === "bars" && configuration ? (
           <BarsConfigurationsPage
             transport={transportState.transport}

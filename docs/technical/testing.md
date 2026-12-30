@@ -77,3 +77,14 @@ Start `npm run dev:stack` and use `npm run dev:stack:check` to verify local SQLi
 the API, TAU and Vite. Run `npm run test:local` to load all six pages in Chromium and send a
 read-only MCP asset query through the Agent rail. This uses the configured model provider
 and appends a local chat turn. The fixture suite exercises account writes and job submissions.
+
+## Shared accounts
+
+The dependency lock pins the tested package in `vendor/`. Regenerate the
+tarball with `npm pack` in the TypeScript companion checkout, update the
+file dependency and refresh the lock before running the browser suite.
+`npm run test:contract` compares the installed package's managed account
+routes and sync fields with the Python API. The browser fixture implements
+capability discovery, caller-specific key requests and account operations
+with synthetic credentials. Keep operation identifiers and timestamps valid
+when adding fixtures. Enable tracing only for runs without credentials.

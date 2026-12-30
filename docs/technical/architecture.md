@@ -1,5 +1,16 @@
 # Architecture
 
+## Shared account components
+
+`src/accounts.tsx` supplies the Alpaca presentation, credential instructions,
+asset review, deletion receipt and sync dialogs to the shared `AccountWorkspace`.
+The site keeps its navigation, portfolio links and Agent rail. The workspace
+uses the API capabilities and discovery metadata to select available operations.
+The managed broker adapter supports older catalogs with API action names.
+Changing the signed-in user clears the form and cancels outstanding requests.
+Changing the theme preserves the form. Only GET requests reporting an explicitly
+retryable dependency startup error use automatic backoff.
+
 ## Browser boundary
 
 The production application is an embedded Command Center static site. It uses the SDK's

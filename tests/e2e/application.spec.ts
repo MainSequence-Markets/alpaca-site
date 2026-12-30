@@ -55,6 +55,7 @@ test("calls only the connector routes its pages use", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Historical performance" })).toBeVisible();
 
   const routes = [
+    "/v1/project-state/capabilities",
     "/v1/project-state/configuration",
     "/v1/assets",
     "/v1/accounts",
@@ -320,7 +321,7 @@ test("removes an account's keys, keeps everything else, and stores new keys agai
   await dialog.getByRole("button", { name: "Remove keys", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Removed the keys of Keys desk." })).toBeVisible();
   await expect(row).toContainText("Removed");
-  expect(removals).toEqual([{ path: `/v1/accounts/${created.uid}/actions/remove-keys`, body: {} }]);
+  expect(removals).toEqual([{ path: `/v1/accounts/${created.uid}/actions/remove-keys`, body: null }]);
 
   // Removing them again is not offered; the account and its detail stay.
   await row.getByRole("button", { name: "Actions" }).click();
@@ -570,7 +571,7 @@ test("loads only the selected account's latest holdings after row activation", a
   await expect(page.getByRole("row", { name: /AAPL/ })).toContainText("125");
   await expect(page.getByRole("row", { name: /USD/ })).toContainText("25,000");
   expect(holdingsRequests).toHaveLength(1);
-  expect(holdingsRequests[0].pathname).toBe("/v1/accounts/account-paper/holdings/latest");
+  expect(holdingsRequests[0].pathname).toBe("/v1/accounts/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/holdings/latest");
 
   await page.getByRole("button", { name: "Back to accounts" }).click();
   await expect(page.getByRole("row", { name: /Paper account/ })).toBeVisible();
@@ -587,7 +588,7 @@ test("completes the Alpaca Agent's key requests on the Accounts page", async ({ 
     account_name: "Agent live account",
   });
   const unwanted = await startKeyRequest({ action: "register", environment: "paper", account_name: "Not needed" });
-  const rotation = await startKeyRequest({ action: "rotate", environment: "paper", account_uid: "account-paper" });
+  const rotation = await startKeyRequest({ action: "rotate", environment: "paper", account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" });
 
   await page.goto("/accounts");
   await expect(page.getByRole("heading", { name: "Requested by your Alpaca Agent" })).toBeVisible();
@@ -631,12 +632,12 @@ test("completes the Alpaca Agent's key requests on the Accounts page", async ({ 
     key_request_uid: registration.uid,
   };
   expect(accountWrites).toEqual([
-    { method: "POST", path: `/v1/accounts/key-requests/${unwanted.uid}/actions/cancel`, body: {} },
+    { method: "POST", path: `/v1/accounts/key-requests/${unwanted.uid}/actions/cancel`, body: null },
     { method: "POST", path: "/v1/accounts/registration/preflight", body: registrationBody },
     { method: "POST", path: "/v1/accounts", body: registrationBody },
     {
       method: "PATCH",
-      path: "/v1/accounts/account-paper",
+      path: "/v1/accounts/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       body: {
         credentials: { source: "managed", api_key: ROTATED_API_KEY, secret_key: ROTATED_SECRET_KEY },
         key_request_uid: rotation.uid,
@@ -698,7 +699,7 @@ test("creates, reads, updates, and deletes a bars feed of an account", async ({ 
   await expect(portfolioBars).toContainText("Its portfolio's assets");
 
   await page.getByLabel("Name").fill("Daily explicit assets");
-  await page.getByLabel("Registered Alpaca account").selectOption("account-paper");
+  await page.getByLabel("Registered Alpaca account").selectOption("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
   await page.getByRole("button", { name: "Asset source" }).click();
   // A feed prices explicit assets or its account's holdings; a portfolio's own comes with it.
   await expect(page.getByRole("listbox", { name: "Asset source" }).getByRole("option")).toHaveCount(2);
@@ -728,7 +729,7 @@ test("creates, reads, updates, and deletes a bars feed of an account", async ({ 
     description: null,
     enabled: true,
     scheduled: false,
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     asset_source: "assets",
     asset_uids: ["asset-aapl", "asset-msft"],
     frequency_id: "1d",
@@ -1013,7 +1014,7 @@ test("edits a portfolios feed without its source and keeps it while portfolios n
     frequency_id: "1d",
     feed: "sip",
     adjustment: "all",
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   }]);
 
   const renamed = page.getByRole("row", { name: /Legacy portfolio prices renamed/ });
@@ -1318,6 +1319,30 @@ test("uses delegated FastAPI credentials and applies host theme updates", async 
 
   await page.evaluate(() => (window as typeof window & { switchTheme(): void }).switchTheme());
   await expect(application.locator("html")).toHaveAttribute("data-theme-id", "quartz-light");
+});
+
+test("the embedded account form survives a theme change and clears on user change and sign-out", async ({page}) => {
+  await page.goto(E2E_API_ORIGIN + "/");
+  const frame = page.frameLocator('iframe[title="Alpaca Connectors"]');
+  await frame.getByRole("link", { name: /^Accounts/ }).click();
+  const register = frame.getByRole("button", {name:"Register account",exact:true});
+  await register.click();
+  const form = frame.locator("form.workflow-form");
+  const key = form.getByLabel("API key", {exact:true});
+  await key.fill("synthetic-session-key");
+  await page.evaluate(() => (window as typeof window & {switchTheme():void}).switchTheme());
+  await expect(frame.locator("html")).toHaveAttribute("data-theme-id", "quartz-light");
+  await expect(key).toHaveValue("synthetic-session-key");
+  const identify = (user:string|null) => page.evaluate(
+    uid => (window as typeof window & {changeUser(uid:string|null):void}).changeUser(uid),user);
+  await identify("second-fixture-user");
+  await expect(form).toHaveCount(0);
+  await register.click();
+  await expect(key).toHaveValue("");
+  await key.fill("synthetic-new-session");
+  await identify(null);
+  await expect(frame.getByText("Sign in to Command Center to continue.",{exact:true})).toBeVisible();
+  await expect(form).toHaveCount(0);
 });
 
 // The fixture API's configuration names these (connector ee18b82); the site's build names neither.

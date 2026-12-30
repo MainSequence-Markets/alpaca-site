@@ -1,3 +1,4 @@
+import { requestWithStartupRetry } from "@dev-mainsequence/markets-connectors";
 import {
   createStaticSiteIframeClient,
   type StaticSiteFastApiTransportStatus,
@@ -11,10 +12,10 @@ import {
 } from "@dev-mainsequence/command-center-sdk/theme";
 import { useEffect, useMemo, useState } from "react";
 
-import { ApiResponseError, readApiResponse, type ApiTransport } from "./api";
+import { readApiResponse, type ApiTransport } from "./api";
 
 const CHANNEL = "mainsequence.alpaca-connectors" as const;
-const FASTAPI_RELEASE_UID = import.meta.env.VITE_FASTAPI_RESOURCE_RELEASE_UID?.trim();
+export const FASTAPI_RELEASE_UID = import.meta.env.VITE_FASTAPI_RESOURCE_RELEASE_UID?.trim();
 const COMMAND_CENTER_ORIGIN = import.meta.env.VITE_COMMAND_CENTER_ORIGIN?.trim();
 /** The end-to-end fixture API; in Vite development the dev server proxies to this URL instead. */
 const LOCAL_API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.trim() || "http://127.0.0.1:8321";
@@ -72,24 +73,10 @@ function createDirectTransport(): ApiTransport {
   return {
     async request<T>(path: string, init?: RequestInit) {
       assertRelativeApiPath(path);
-      for (let attempt = 0; ; attempt++) {
-        const response = await fetch(new URL(path, baseUrl), init);
-        try {
-          return await readApiResponse<T>(response);
-        } catch (error) {
-          if ((init?.method ?? "GET") !== "GET" || attempt >= 3 ||
-              !(error instanceof ApiResponseError) || error.status !== 503 ||
-              error.code !== "dependency_starting" || !error.retryable ||
-              !Number.isFinite(error.retryAfterMs) || error.retryAfterMs > 15000) throw error;
-          await new Promise<void>((done, reject) => {
-            const signal = init?.signal;
-            signal?.throwIfAborted();
-            const timer = setTimeout(() => { signal?.removeEventListener("abort", cancel); done(); }, Math.max(250, error.retryAfterMs));
-            function cancel() { clearTimeout(timer); reject(signal?.reason); }
-            signal?.addEventListener("abort", cancel, { once: true });
-          });
-        }
-      }
+      const response = await requestWithStartupRetry(
+        () => fetch(new URL(path, baseUrl), { ...init, redirect: "error" }), init,
+      );
+      return readApiResponse<T>(response);
     },
   };
 }
@@ -156,14 +143,27 @@ export function useAlpacaApiTransport(): ApplicationTransportState {
 
     const releaseUid = FASTAPI_RELEASE_UID;
     let connected = false;
+    let caller: string | null = null;
     const client = createStaticSiteIframeClient({
       channel: CHANNEL,
       hostOrigin,
+      fastApiRetryPolicy: false,
       hostOrigins: import.meta.env.VITE_COMMAND_CENTER_ORIGINS,
       parentWindow: window.parent,
       onContext(nextContext) {
         applyContextTheme(nextContext);
+        if (caller && caller !== nextContext.userUid) client.clearFastApiCredentials();
+        caller = nextContext.userUid;
         setContext(nextContext);
+        if (!caller) {
+          window.clearTimeout(handshakeTimer);
+          connected = false;
+          setTransport(null);
+          setPlatformRequests(null);
+          setStatus("unavailable");
+          setError("Sign in to Command Center to continue.");
+          return;
+        }
         setError(null);
         // The SDK refuses delegated FastAPI and platform requests until the host's first context
         // (integrate-static-site-iframe), so the application gets its transport only then.
@@ -187,7 +187,9 @@ export function useAlpacaApiTransport(): ApplicationTransportState {
     const apiTransport: ApiTransport = {
       async request<T>(path: string, init?: RequestInit) {
         assertRelativeApiPath(path);
-        const response = await client.fetchFastApi({ resourceReleaseUid: releaseUid, path }, init);
+        const response = await requestWithStartupRetry(
+          () => client.fetchFastApi({ resourceReleaseUid: releaseUid, path }, init), init,
+        );
         return readApiResponse<T>(response);
       },
     };

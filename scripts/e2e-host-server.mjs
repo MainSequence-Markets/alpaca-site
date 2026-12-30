@@ -14,8 +14,8 @@ const requestLog = [];
 const registrationOperations = new Map();
 let accounts = [
   {
-    uid: "account-paper",
-    account_uid: "account-paper",
+    uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     account_name: "Paper account",
     is_paper: true,
     account_is_active: true,
@@ -86,10 +86,10 @@ function completeKeyRequest(request, accountUid) {
 }
 
 const accountHoldings = {
-  "account-paper": [
+  "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": [
     {
       time_index: "2026-01-03T14:30:00Z",
-      account_uid: "account-paper",
+      account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       asset_identifier: "ALPACA::11111111-1111-4111-8111-111111111111",
       asset_uid: "asset-aapl",
       holdings_set_uid: "holdings-set-paper-latest",
@@ -101,7 +101,7 @@ const accountHoldings = {
     },
     {
       time_index: "2026-01-03T14:30:00Z",
-      account_uid: "account-paper",
+      account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       asset_identifier: "USD",
       asset_uid: "asset-usd",
       holdings_set_uid: "holdings-set-paper-latest",
@@ -178,7 +178,7 @@ let barConfigurations = [
     uid: "bars-existing",
     name: "Daily paper holdings",
     description: "Refresh the latest persisted paper-account holdings.",
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     asset_source: "account_holdings",
   }),
   barsConfiguration({
@@ -203,7 +203,7 @@ let barConfigurations = [
     uid: "bars-legacy-portfolios",
     name: "Legacy portfolio prices",
     description: "The prices portfolios used before accounts owned them.",
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   }),
 ];
 // A feed may also be a `portfolios` feed, as before accounts owned portfolios.
@@ -301,7 +301,7 @@ let portfolioConfigurations = [
     uid: "portfolio-config-existing",
     name: "Daily momentum portfolio",
     description: "Weights given daily by an application.",
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     signal_definition_uid: "signal-def-momentum",
     signal_uid: "weights-portfolio-config-existing",
     bars_configuration_uid: "bars-portfolio-existing",
@@ -314,7 +314,7 @@ let portfolioConfigurations = [
     uid: "portfolio-config-quarterly",
     name: "Quarterly value portfolio",
     description: "Weights given each quarter by an application.",
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     signal_definition_uid: "signal-def-value",
     signal_uid: "signal-value",
     bars_configuration_uid: "bars-portfolio-quarterly",
@@ -368,7 +368,7 @@ function signalDefinitionFixture(values) {
 let signalDefinitions = [
   signalDefinitionFixture({
     uid: "signal-def-momentum",
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     key: "momentum",
     name: "Momentum",
     description: "Daily momentum weights.",
@@ -376,14 +376,14 @@ let signalDefinitions = [
   }),
   signalDefinitionFixture({
     uid: "signal-def-value",
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     key: "value/quarterly",
     name: "Quarterly value",
     signal_uid: "signal-value",
   }),
   signalDefinitionFixture({
     uid: "signal-def-unused",
-    account_uid: "account-paper",
+    account_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     key: "unused",
     name: "Unused signal",
     signal_uid: "signal-unused",
@@ -702,8 +702,8 @@ const capabilities = [
   ["project_state", "Project State", "Expose API health and current configuration.", "partial", ["api"]],
   ["assets", "Assets", "Resolve and register canonical Alpaca-backed market instruments.", "available", ["cli", "api", "python"]],
   ["market_data", "Market Data", "Publish and update Alpaca OHLCV observations.", "partial", ["cli", "python"]],
-  ["accounts", "Accounts", "Represent and refresh an Alpaca brokerage account.", "partial", ["cli", "python"]],
-  ["holdings", "Holdings", "Represent asset exposure from brokerage or fund holdings.", "partial", ["cli", "python"]],
+  ["accounts", "Accounts", "Represent and refresh an Alpaca brokerage account.", "available", ["cli", "api","python"]],
+  ["holdings", "Holdings", "Represent asset exposure from brokerage or fund holdings.", "available", ["cli", "api","python"]],
   ["portfolios", "Portfolios", "Construct analytical portfolios from weights and market data.", "partial", ["python"]],
   ["operations", "Operations", "Expose plans, executions, validation failures, and outcomes.", "partial", ["cli", "api", "python"]],
 ].map(([key, name, purpose, availability, surfaces]) => ({
@@ -713,7 +713,9 @@ const capabilities = [
   availability,
   surfaces,
   contents: ["Verified project behavior"],
-  actions: ["inspect", "plan", "execute"],
+  actions: key === "accounts" ? ["plan registration","register","list","update","refresh","sync holdings","remove"]
+    : key === "holdings" ? ["capture account snapshot","list","inspect immutable snapshot"]
+    : ["inspect", "plan", "execute"],
 }));
 
 const hostHtml = `<!doctype html>
@@ -725,14 +727,15 @@ const hostHtml = `<!doctype html>
       const frame = document.getElementById("application");
       const channel = ${JSON.stringify(CHANNEL)};
       const releaseUid = ${JSON.stringify(RELEASE_UID)};
-      function sendContext(themeId, theme) {
+      function sendContext(themeId, theme, uid = "fixture-user") {
         frame.contentWindow.postMessage({
           channel,
           version: 1,
           type: "initialize",
-          payload: { theme, themeId, user: { id: "fixture-user", uid: "fixture-user", user_uid: "fixture-user" } },
+          payload: { theme, themeId, user: uid ? { id: uid, uid, user_uid: uid } : null },
         }, ${JSON.stringify(APP_ORIGIN)});
       }
+      window.changeUser = uid => sendContext("quartz-light", "light", uid);
       window.switchTheme = () => sendContext("quartz-light", "light");
       // Platform requests the application sends through the bridge (the Agent conversation's). The
       // fixture records them and serves no platform route.
@@ -1212,6 +1215,12 @@ createServer(async (request, response) => {
       .filter((item) => item.status === "pending" && Date.parse(item.expires_at) > now)
       .reverse();
     return sendJson(response, 200, { items });
+  }
+  const keyRequestGet = url.pathname.match(/^\/v1\/accounts\/key-requests\/([^/]+)$/);
+  if (request.method === "GET" && keyRequestGet) {
+    const current = keyRequests.find(item => item.uid === decodeURIComponent(keyRequestGet[1]));
+    if (!current) return sendJson(response, 404, { detail: {code: "not_found"} });
+    return sendJson(response, 200, current);
   }
   const keyRequestCancelMatch = url.pathname.match(/^\/v1\/accounts\/key-requests\/([^/]+)\/actions\/cancel$/);
   if (request.method === "POST" && keyRequestCancelMatch) {
