@@ -80,12 +80,12 @@ and appends a local chat turn. The fixture suite exercises account writes and jo
 
 ## Shared accounts
 
-The site uses `@dev-mainsequence/markets-connectors` 0.2.2 for account management,
+The site uses `@dev-mainsequence/markets-connectors` 0.3.1 for account management,
 holdings and paginated account pickers. Account actions follow the API's
 `accounts` flags. The workspace keeps key entry inside the current user session.
-Install with `npm ci`. To upgrade, download the npm archive from the
-[package releases](https://github.com/MainSequence-Markets/ms-markets-connectors-ts/releases),
-replace the tracked archive in `vendor/` and refresh the lockfile with
+Install from the public npm registry with `npm ci`. To upgrade, use
+`npm install --save-exact @dev-mainsequence/markets-connectors@<version>`
+and commit both package files after running
 `npx command-center-sdk code-repository sync --path .`.
 
 `npm run test:contract` compares the installed package's managed account

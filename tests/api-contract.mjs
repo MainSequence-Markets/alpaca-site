@@ -1,4 +1,4 @@
-import {readFileSync} from "node:fs";
+import { checkProvider } from "@dev-mainsequence/markets-connectors/check-provider";
 // No network, broker, token or running services. Use the actual sibling API schema.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -40,16 +40,9 @@ const syncRef = responseRef("post", syncPath);
 assert.match(syncRef, /^#\/components\/schemas\/[^/]+$/, "Missing account sync response schema");
 assert.equal(responseRef("get", operationPath), syncRef, "Account sync and operation lookup must agree");
 
-// The shared package now owns the full sync projection and the account routes.
-const shared = JSON.parse(readFileSync(new URL(import.meta.resolve("@dev-mainsequence/markets-connectors/schema")), "utf8"));
-const syncSchema = schemas[syncRef.split("/").at(-1)];
-for (const field of Object.keys(shared.components.schemas.AccountSyncOperation.properties))
-  assert.ok(Object.hasOwn(syncSchema.properties, field), "Missing operation field " + field);
-for (const [path, methods] of Object.entries(shared.paths)) {
-  for (const [method, operation] of Object.entries(methods)) {
-    if (operation.operationId !== "recover") assert.ok(api.paths[path]?.[method], method + " " + path);
-  }
-}
+// Use the broker profile for shared account routes and sync response schemas.
+checkProvider(api, "alpaca");
+
 const projections = {
   AssetRegistrationExecuteResponse: "AssetRegistrationExecuteResponse",
 
