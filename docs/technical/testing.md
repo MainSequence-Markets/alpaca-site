@@ -80,9 +80,14 @@ and appends a local chat turn. The fixture suite exercises account writes and jo
 
 ## Shared accounts
 
-The dependency lock pins the tested package in `vendor/`. Regenerate the
-tarball with `npm pack` in the TypeScript companion checkout, update the
-file dependency and refresh the lock before running the browser suite.
+The site uses `@dev-mainsequence/markets-connectors` 0.2.2 for account management,
+holdings and paginated account pickers. Account actions follow the API's
+`accounts` flags. The workspace keeps key entry inside the current user session.
+Install with `npm ci`. To upgrade, download the npm archive from the
+[package releases](https://github.com/MainSequence-Markets/ms-markets-connectors-ts/releases),
+replace the tracked archive in `vendor/` and refresh the lockfile with
+`npx command-center-sdk code-repository sync --path .`.
+
 `npm run test:contract` compares the installed package's managed account
 routes and sync fields with the Python API. The browser fixture implements
 capability discovery, caller-specific key requests and account operations

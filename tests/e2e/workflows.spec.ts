@@ -141,7 +141,7 @@ test("account lookups reach the next page, a retryable startup read backs off an
     if (offsets.length === 1) return route.fulfill(starting);
     await route.fulfill({ json: {
       items: Array.from({ length: offset ? 1 : 100 }, (_, index) => ({
-        uid: "account-" + (offset + index), account_name: "Paper " + (offset + index), is_paper: true, unique_identifier: "id",
+        uid: "row-" + (offset + index), account_uid: "account-" + (offset + index), account_is_active: true, account_name: "Paper " + (offset + index), is_paper: true, unique_identifier: "id",
       })),
       pageInfo: { totalItems: 101, pageIndex: offset / 100, pageSize: 100, hasNextPage: !offset, hasPreviousPage: !!offset },
     } });
@@ -153,6 +153,7 @@ test("account lookups reach the next page, a retryable startup read backs off an
   await page.goto("/bars");
   await page.getByRole("button", { name: "Create bars feed" }).click();
   await expect(page.getByLabel("Registered Alpaca account").locator("option").last()).toContainText("Paper 100");
+  await expect(page.getByLabel("Registered Alpaca account").locator("option").last()).toHaveAttribute("value", "account-100");
   expect(offsets).toEqual([0, 0, 100]);
   await page.getByText("Daily paper holdings", { exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Markets is starting");
@@ -191,4 +192,21 @@ test("a run status error retries only the read and an inline rebalance survives 
   await dialog.getByLabel("Confirmation word").fill("DELETE");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByText(/Another portfolio uses the rebalance rule/)).toBeVisible();
+});
+
+test("account access follows API switches even when legacy labels advertise writes", async ({ page }) => {
+  const accountCalls: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/v1/accounts")) accountCalls.push(path);
+  });
+  await page.route("**/v1/project-state/capabilities", async (route) => {
+    const response = await route.fetch();
+    const catalog = await response.json();
+    await route.fulfill({ response, json: { ...catalog, accounts: { list: true } } });
+  });
+  await page.goto("/accounts");
+  await expect(page.getByRole("row", { name: /Paper account/ }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Register account" })).toHaveCount(0);
+  expect(accountCalls).not.toContain("/v1/accounts/key-requests");
 });

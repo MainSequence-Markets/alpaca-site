@@ -1,3 +1,4 @@
+import { useAccountLookup } from "@dev-mainsequence/markets-connectors";
 import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
 import { ApplicationStatusScreen } from "@dev-mainsequence/command-center-sdk/feedback";
 import {
@@ -42,7 +43,7 @@ import {
   type SignalObservationAsset,
   type SignalObservations,
 } from "./api";
-import { readPages, LOOKUP_LIMIT, accountLabel, accountName, useAccountLookup } from "./lookups";
+import { readPages, LOOKUP_LIMIT, accountLabel, accountName } from "./lookups";
 import { RequestErrorDialog, RequestProgressDialog } from "./requestFeedback";
 
 type MutationState =
@@ -451,7 +452,7 @@ export function SignalsPage({ transport, onPortfolio, initialSignal }: { transpo
     value: accountFilter,
     options: [
       { value: "", label: "All accounts" },
-      ...accountLookup.items.map((account) => ({ value: account.uid, label: accountLabel(account) })),
+      ...accountLookup.items.map((account) => ({ value: account.account_uid, label: accountLabel(account) })),
     ],
     onChange: setAccountFilter,
   }], [accountFilter, accountLookup.items]);

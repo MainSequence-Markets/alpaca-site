@@ -967,7 +967,14 @@ createServer(async (request, response) => {
   if (request.method === "GET" && url.pathname === "/api/chat/model-providers")
     return sendJson(response, 200, { schema_version: 1, catalog_digest: `sha256:${"0".repeat(64)}`, providers: [] });
   if (request.method === "GET" && url.pathname === "/v1/project-state/capabilities") {
-    return sendJson(response, 200, { capabilities });
+    return sendJson(response, 200, {
+      capabilities,
+      accounts: {
+        list: true, detail: true, register: true, edit: true, activate: true,
+        rotate: true, remove_keys: true, delete: true, key_requests: true,
+        latest: true, history: true, sync: true, bulk_capture: true, bulk_remove_keys: true,
+      },
+    });
   }
   if (request.method === "GET" && url.pathname === "/v1/project-state/configuration") {
     return sendJson(response, 200, {

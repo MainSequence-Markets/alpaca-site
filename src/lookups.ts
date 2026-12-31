@@ -69,14 +69,6 @@ function useLookup<T extends { uid: string }>(
   return { items, byUid, loading, error };
 }
 
-export function useAccountLookup(transport: ApiTransport, refreshKey: unknown = 0, enabled = true): Lookup<Account> {
-  return useLookup<Account>(
-    transport,
-    `${API_ENDPOINTS.accounts}?limit=${LOOKUP_LIMIT}&offset=0&ordering=account_name`,
-    refreshKey, enabled,
-  );
-}
-
 /** The signal definitions of every account the caller reaches, or of one account. */
 export function useSignalDefinitionLookup(
   transport: ApiTransport,

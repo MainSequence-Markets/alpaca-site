@@ -1,3 +1,4 @@
+import { useAccountLookup } from "@dev-mainsequence/markets-connectors";
 import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
 import { useJobRun } from "./jobRun";
 import type { PortfolioRun } from "./api";
@@ -63,7 +64,6 @@ import {
   accountName,
   signalLabel,
   signalName,
-  useAccountLookup,
   useSignalDefinitionLookup,
 } from "./lookups";
 import { RequestErrorDialog, RequestProgressDialog } from "./requestFeedback";
@@ -1083,7 +1083,7 @@ export function PortfoliosPage({
   const api = useMemo(() => createApiClient(transport), [transport]);
   const [accountFilter, setAccountFilter] = useState("");
   const [signalFilter, setSignalFilter] = useState("");
-  const accountLookup = useAccountLookup(transport, 0, section === "portfolios");
+  const accountLookup = useAccountLookup(transport, { enabled: section === "portfolios" });
   // The filtered account's signals, or every account's: they name the rows the list shows and
   // are the signal filter's options.
   const definitionLookup = useSignalDefinitionLookup(transport, 0, accountFilter || undefined, section === "portfolios");
@@ -1098,7 +1098,7 @@ export function PortfoliosPage({
       value: accountFilter,
       options: [
         { value: "", label: "All accounts" },
-        ...accountLookup.items.map((account) => ({ value: account.uid, label: accountLabel(account) })),
+        ...accountLookup.items.map((account) => ({ value: account.account_uid, label: accountLabel(account) })),
       ],
       onChange: (value) => {
         setAccountFilter(value);

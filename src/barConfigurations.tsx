@@ -1,3 +1,4 @@
+import { useAccountLookup } from "@dev-mainsequence/markets-connectors";
 import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
 import { BarInspection, RegisteredAssetPicker } from "./barInspection";
 import { useJobRun } from "./jobRun";
@@ -42,7 +43,7 @@ import {
   type ProjectConfigurationResponse,
   type ResourceCollection,
 } from "./api";
-import { accountLabel, accountName, shortUid, useAccountLookup, usePortfolioLookup } from "./lookups";
+import { accountLabel, accountName, shortUid, usePortfolioLookup } from "./lookups";
 import { RequestErrorDialog, RequestProgressDialog } from "./requestFeedback";
 
 type MutationState =
@@ -423,7 +424,7 @@ export function BarsConfigurationsPage({
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
-    setAccountUid((current) => current || accounts[0]?.uid || "");
+    setAccountUid((current) => current || accounts[0]?.account_uid || "");
   }, [accounts]);
 
   useEffect(() => {
@@ -460,7 +461,7 @@ export function BarsConfigurationsPage({
     setDescription("");
     setEnabled(true);
     setScheduled(true);
-    setAccountUid(accounts[0]?.uid ?? "");
+    setAccountUid(accounts[0]?.account_uid ?? "");
     setAssetSource("account_holdings");
     setAssetUids([]);
     setFormOpen(false);
@@ -601,7 +602,7 @@ export function BarsConfigurationsPage({
                   >
                     <option value="">{accounts.length ? "Select an account" : "No registered accounts"}</option>
                     {accounts.map((account) => (
-                      <option key={account.uid} value={account.uid}>
+                      <option key={account.account_uid} value={account.account_uid}>
                         {accountLabel(account)}
                       </option>
                     ))}

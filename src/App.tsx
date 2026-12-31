@@ -1,6 +1,5 @@
-import {connectorSessionKey} from "@dev-mainsequence/markets-connectors";
+import { connectorSessionKey, useAccountLookup } from "@dev-mainsequence/markets-connectors";
 import { Badge, Button, Field, Input, Label, Textarea } from "@dev-mainsequence/command-center-sdk/controls";
-import { readPages } from "./lookups";
 import {
   ApplicationStatusScreen,
   ProgressStageList,
@@ -344,9 +343,8 @@ function ActionResult({
 
 function AssetsPage({ transport }: { transport: ApiTransport }) {
   const [registering, setRegistering] = useState(false);
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [accountsLoading, setAccountsLoading] = useState(true);
-  const [accountsError, setAccountsError] = useState<string | null>(null);
+  const { items: accounts, loading: accountsLoading, error: accountsError } =
+    useAccountLookup(transport, { active: true, enabled: registering });
   const [accountUid, setAccountUid] = useState("");
   const [symbols, setSymbols] = useState("");
   const [timeout, setTimeoutValue] = useState(30);
@@ -357,27 +355,8 @@ function AssetsPage({ transport }: { transport: ApiTransport }) {
   const activeRequest = useRef<AbortController | null>(null);
   const api = useMemo(() => createApiClient(transport), [transport]);
 
-  useEffect(() => {
-    if (!registering) return;
-    const controller = new AbortController();
-    setAccountsLoading(true);
-    setAccountsError(null);
-    readPages<Account>(api,
-      `${API_ENDPOINTS.accounts}?limit=100&offset=0&active=true&ordering=account_name`,
-      controller.signal,
-    )
-      .then(items => { if (!controller.signal.aborted) setAccounts(items); })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setAccountsError(formatError(error));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setAccountsLoading(false);
-      });
-    return () => controller.abort();
-  }, [api, registering]);
-
   const accountOptions = useMemo<ResourcePickerOption[]>(() => accounts.map((account) => ({
-    value: account.uid,
+    value: account.account_uid,
     label: account.account_name,
     subtitle: `${account.is_paper ? "Paper" : "Live"} · ${account.unique_identifier}`,
     keywords: [account.unique_identifier, account.is_paper ? "paper" : "live"],

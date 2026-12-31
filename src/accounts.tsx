@@ -1,6 +1,5 @@
 import {
   AccountWorkspace,
-  managedBrokerCapabilities,
   type Account,
   type AccountDeleted,
   type AccountPresentation,
@@ -245,7 +244,6 @@ export function AccountsPage({
       transport={transport}
       initialAccount={initialAccount}
       details={details}
-      legacyCapabilities={managedBrokerCapabilities}
       managed={managed}
       presentation={presentation}
     />
