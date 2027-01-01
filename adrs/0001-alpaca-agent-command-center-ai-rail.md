@@ -28,8 +28,8 @@ Registry and published package inspection found Command Center SDK **0.5.17** an
 Center AI **0.0.12**. AI's SDK peer range is ^0.5.3; embedded authentication requires SDK
 0.5.5 or later, so these releases are compatible. A separately requested dependency update
 on 2026-10-10 installed SDK **0.5.17** (declared as ^0.5.17) and AI **0.0.12** (declared as
-^0.0.12), with their packaged skills. This replaces SDK 0.4.0. The current site uses AI 0.0.13;
-the rail is implemented using the published components in `src/assistant.tsx`.
+^0.0.12), with their packaged skills. This replaced SDK 0.4.0. The rail uses the published
+components in `src/assistant.tsx`. See `package-lock.json` for current versions.
 
 ## Site implementation plan
 

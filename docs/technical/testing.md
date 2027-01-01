@@ -93,3 +93,20 @@ routes and sync fields with the Python API. The browser fixture implements
 capability discovery, caller-specific key requests and account operations
 with synthetic credentials. Keep operation identifiers and timestamps valid
 when adding fixtures. Enable tracing only for runs without credentials.
+
+## Dependency checks
+
+Run `npm ci` and `npm run audit:dependencies` with Node 24 before pushing.
+The same checks run on pull requests, pushes to main and weekly. High or
+critical findings in production dependencies fail the audit. The full audit
+also fails on critical findings in build tools. Review the remaining warnings
+with `npm audit`.
+
+The documentation build uses the Command Center SDK's scoped overrides for
+Docusaurus's `tinypool` and SockJS's `websocket-driver`. Remove each override
+when its parent accepts a patched version. Verify the lockfile with a clean
+install, the audits, `npm run test:e2e` and `npm run build`. Keep development
+servers on loopback.
+
+The two Playwright development servers run different Agent modes. Each
+uses its own Vite cache so both can hold a cache lock at the same time.

@@ -186,6 +186,8 @@ export default defineConfig(({ command, mode, isPreview }) => {
     // platformRequestProxy(): the Alpaca Agent conversation's platform requests, sent as the
     // developer with the session `npx command-center-sdk login` saves (src/transport.ts).
     plugins: [react(), localApi.plugin, ...(localAgent ? [localAgentProxy()] : [platformRequestProxy()])],
+    // Playwright runs the local and platform Agent servers concurrently.
+    cacheDir: localAgent ? "node_modules/.vite-local-agent" : "node_modules/.vite",
     server: { proxy: localApi.proxy },
   };
 });

@@ -10,9 +10,10 @@ discovery, and action confirmation.
 ## Verified baseline
 
 - The static-site repository is a root-level Vite and React application.
-- `@dev-mainsequence/command-center-sdk` was `0.1.18` when this plan was written; the application
-  now uses `0.5.17`, with `@dev-mainsequence/command-center-ai` `0.0.13` for the Alpaca Agent
-  conversation.
+- The site uses `@dev-mainsequence/command-center-sdk` for the application shell and
+  `@dev-mainsequence/command-center-ai` for the Alpaca Agent conversation. See
+  `package-lock.json` for installed versions and [dependency checks](./testing.md#dependency-checks)
+  for upgrade verification.
 - Package-owned Command Center skills and authenticated platform skills were synchronized before
   implementation.
 - The backend API tests for the current capability routes pass.
